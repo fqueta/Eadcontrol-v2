@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Film, Search, RefreshCw, Trash2, Link2, Play, Copy, Download, Shield, Loader2, BarChart3, HardDrive, AlertCircle, CheckCircle2, Clock, ScanSearch, ExternalLink, Settings2, X, Sparkles, Video } from 'lucide-react';
+import { Film, Search, RefreshCw, Trash2, Link2, Play, Copy, Download, Shield, Loader2, BarChart3, HardDrive, AlertCircle, CheckCircle2, Clock, ScanSearch, ExternalLink, Settings2, X, Sparkles, Video, Puzzle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -77,7 +77,17 @@ export default function MediaLibrary() {
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [recorderOpen, setRecorderOpen] = useState(false);
+  const [extensionModalOpen, setExtensionModalOpen] = useState(false);
   const [pendingRefreshKey, setPendingRefreshKey] = useState(0);
+
+  const chromeExtensionStoreUrl = (import.meta.env.VITE_CHROME_EXTENSION_URL as string | undefined)?.trim() || '';
+  const currentApiBaseUrl = (() => {
+    const host = window.location.hostname;
+    if (host.startsWith('api-') || host.startsWith('api.')) {
+      return `${window.location.protocol}//${host}/api/v1`;
+    }
+    return `${window.location.protocol}//api-${host}/api/v1`;
+  })();
   const searchTimeout = useRef<NodeJS.Timeout | null>(null);
 
   // Load data
@@ -325,6 +335,20 @@ export default function MediaLibrary() {
           <Button size="sm" onClick={() => setRecorderOpen(true)} className="bg-rose-600 hover:bg-rose-700 text-white">
             <Video className="w-4 h-4 mr-1.5" />
             Gravar Vídeo
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              if (chromeExtensionStoreUrl) {
+                window.open(chromeExtensionStoreUrl, '_blank', 'noopener,noreferrer');
+              } else {
+                setExtensionModalOpen(true);
+              }
+            }}
+          >
+            <Puzzle className="w-4 h-4 mr-1.5" />
+            Extensão Chrome
           </Button>
           <Button variant="outline" size="sm" onClick={() => loadData(page)} disabled={loading}>
             <RefreshCw className={`w-4 h-4 mr-1.5 ${loading ? 'animate-spin' : ''}`} />
@@ -602,6 +626,92 @@ export default function MediaLibrary() {
           setPendingRefreshKey((k) => k + 1);
         }}
       />
+
+      {/* ── Instalar Extensão do Chrome ────────────────────────────────── */}
+      <Dialog open={extensionModalOpen} onOpenChange={setExtensionModalOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Puzzle className="w-5 h-5 text-rose-600" />
+              Instalar Extensão EadControl Recorder
+            </DialogTitle>
+            <DialogDescription>
+              Grave tela e câmera em qualquer aba com janela flutuante e atalhos rápidos de teclado.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 text-sm">
+            <div className="rounded-lg border bg-muted/40 p-3.5 space-y-2">
+              <p className="font-semibold text-xs uppercase tracking-wide text-muted-foreground">
+                1. Baixe o pacote da extensão
+              </p>
+              <a
+                href="/downloads/eadcontrol-recorder-extension.zip"
+                download="eadcontrol-recorder-extension.zip"
+                className="inline-flex w-full"
+              >
+                <Button className="w-full bg-rose-600 hover:bg-rose-700 text-white">
+                  <Download className="w-4 h-4 mr-2" />
+                  Baixar Extensão (.zip)
+                </Button>
+              </a>
+            </div>
+
+            <div className="rounded-lg border bg-muted/40 p-3.5 space-y-2">
+              <p className="font-semibold text-xs uppercase tracking-wide text-muted-foreground">
+                2. Instale no Google Chrome (3 passos)
+              </p>
+              <ol className="list-decimal list-inside space-y-1.5 text-xs text-muted-foreground">
+                <li>Descompacte o arquivo <code className="px-1 py-0.5 rounded bg-muted text-foreground">eadcontrol-recorder-extension.zip</code> em uma pasta.</li>
+                <li>
+                  Abra{' '}
+                  <button
+                    type="button"
+                    className="underline font-mono text-foreground"
+                    onClick={() => {
+                      navigator.clipboard.writeText('chrome://extensions');
+                      toast({ title: 'Copiado!', description: 'Cole chrome://extensions na barra de endereços do Chrome.' });
+                    }}
+                  >
+                    chrome://extensions
+                  </button>{' '}
+                  e ative o <strong>Modo do desenvolvedor</strong> (canto superior direito).
+                </li>
+                <li>Clique em <strong>Carregar sem compactação</strong> e selecione a pasta descompactada.</li>
+              </ol>
+            </div>
+
+            <div className="rounded-lg border bg-muted/40 p-3.5 space-y-2">
+              <p className="font-semibold text-xs uppercase tracking-wide text-muted-foreground">
+                3. URL da API para conectar na extensão
+              </p>
+              <div className="flex items-center gap-2">
+                <Input readOnly value={currentApiBaseUrl} className="text-xs font-mono" />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    navigator.clipboard.writeText(currentApiBaseUrl);
+                    toast({ title: 'URL copiada!' });
+                  }}
+                >
+                  <Copy className="w-4 h-4" />
+                </Button>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Atalhos globais após instalar: <strong>Alt + Shift + P</strong> (Pausar/Retomar) e <strong>Alt + Shift + S</strong> (Concluir).
+              </p>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setExtensionModalOpen(false)}>
+              Fechar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
