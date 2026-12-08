@@ -68,7 +68,7 @@ RUN mkdir -p storage/logs \
     && chown -R www-data:www-data storage bootstrap/cache
 
 # Ensure bundled media binaries are executable (git stores them as non-executable)
-RUN chmod +x bin/ffmpeg bin/ffprobe bin/qt-faststart || true
+RUN chmod +x bin/ffmpeg bin/ffprobe bin/qt-faststart bin/yt-dlp || true
 
 # Get RoadRunner Binary (download specific version to be safe)
 COPY --from=ghcr.io/roadrunner-server/roadrunner:2023.3 /usr/bin/rr /usr/local/bin/rr

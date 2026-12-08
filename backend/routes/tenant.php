@@ -721,6 +721,11 @@ Route::name('api.')->prefix('api/v1')->middleware([
         Route::post('integrations/media/transcode', [\App\Http\Controllers\api\IntegrationTestController::class, 'transcodeMedia'])->name('integrations.media.transcode');
         Route::get('integrations/media/transcode/status', [\App\Http\Controllers\api\IntegrationTestController::class, 'transcodeStatus'])->name('integrations.media.transcode.status');
 
+        // Migração do YouTube para o Cloudflare R2
+        Route::get('integrations/youtube/readiness', [\App\Http\Controllers\api\YouTubeMigrationController::class, 'readiness'])->name('integrations.youtube.readiness');
+        Route::post('integrations/youtube/migrate-activity', [\App\Http\Controllers\api\YouTubeMigrationController::class, 'migrateActivity'])->name('integrations.youtube.migrate-activity');
+        Route::get('integrations/youtube/course-activities/{courseId}', [\App\Http\Controllers\api\YouTubeMigrationController::class, 'listCourseYouTubeActivities'])->name('integrations.youtube.course-activities');
+
         // Mediateca — Biblioteca de Vídeos
         Route::get('media-files/stats', [\App\Http\Controllers\api\MediaFileController::class, 'stats'])->name('media-files.stats');
         Route::post('media-files/scan', [\App\Http\Controllers\api\MediaFileController::class, 'scan'])->name('media-files.scan');

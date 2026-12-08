@@ -6,6 +6,7 @@ use App\Services\Integrations\Providers\CloudflareR2Provider;
 use App\Services\Integrations\Providers\VimeoProvider;
 use App\Services\Integrations\Providers\AsaasProvider;
 use App\Services\Integrations\Providers\EvolutionGoIntegrationProvider;
+use App\Services\Integrations\Providers\YouTubeProvider;
 use InvalidArgumentException;
 
 class IntegrationStrategyFactory
@@ -20,6 +21,7 @@ class IntegrationStrategyFactory
         'asaas' => AsaasProvider::class,
         'asaas-payments' => AsaasProvider::class,
         'evolution-go' => EvolutionGoIntegrationProvider::class,
+        'youtube' => YouTubeProvider::class,
     ];
 
     /**

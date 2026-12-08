@@ -238,6 +238,31 @@ class R2StorageService
     }
 
     /**
+     * Faz upload direto de um arquivo local para o Cloudflare R2.
+     *
+     * @param string $localFilePath Caminho do arquivo no disco
+     * @param string $remotePath Caminho de destino no bucket
+     * @param string $contentType MIME type do arquivo
+     */
+    public function uploadFile(string $localFilePath, string $remotePath, string $contentType = 'video/mp4'): bool
+    {
+        if (!$this->isConfigured()) {
+            throw new \RuntimeException("Cloudflare R2 não está configurado neste tenant.");
+        }
+
+        $key = $this->extractObjectKey($remotePath);
+
+        $this->client->putObject([
+            'Bucket' => $this->bucket,
+            'Key' => $key,
+            'SourceFile' => $localFilePath,
+            'ContentType' => $contentType,
+        ]);
+
+        return true;
+    }
+
+    /**
      * Deleta um arquivo no Cloudflare R2.
      */
     public function deleteObject(string $pathOrUrl): bool

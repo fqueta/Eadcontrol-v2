@@ -73,6 +73,7 @@ import { IntegrationForm } from '@/components/settings/IntegrationForm';
 import { R2ConfigDialog } from '@/components/settings/integrations/R2ConfigDialog';
 import { VimeoConfigDialog } from '@/components/settings/integrations/VimeoConfigDialog';
 import { EvolutionGoConfigDialog } from '@/components/settings/integrations/EvolutionGoConfigDialog';
+import { YouTubeConfigDialog } from '@/components/settings/integrations/YouTubeConfigDialog';
 import { Switch } from '@/components/ui/switch';
 
 export default function IntegrationsList() {
@@ -89,6 +90,7 @@ export default function IntegrationsList() {
   const [isR2ModalOpen, setIsR2ModalOpen] = useState(false);
   const [isVimeoModalOpen, setIsVimeoModalOpen] = useState(false);
   const [isEvolutionModalOpen, setIsEvolutionModalOpen] = useState(false);
+  const [isYouTubeModalOpen, setIsYouTubeModalOpen] = useState(false);
 
   const { data: listData, isLoading: isLoadingList, refetch: refetchList } = useApiCredentialsList({ 
     page: 1, 
@@ -114,6 +116,7 @@ export default function IntegrationsList() {
   const vimeoCredential = useMemo(() => items.find(i => i.slug === 'vimeo'), [items]);
   const asaasCredential = useMemo(() => items.find(i => i.slug === 'asaas'), [items]);
   const evolutionCredential = useMemo(() => items.find(i => i.slug === 'evolution-go'), [items]);
+  const youtubeCredential = useMemo(() => items.find(i => i.slug === 'youtube'), [items]);
 
   const filteredItems = useMemo(() => {
     if (!search.trim()) return items;
@@ -402,6 +405,51 @@ export default function IntegrationsList() {
               </Button>
             </CardContent>
           </Card>
+
+          {/* Card YouTube (Cookies & Sessão para Migração) */}
+          <Card className="border border-red-200 dark:border-red-900/50 bg-gradient-to-br from-red-50/40 via-white to-red-50/20 dark:from-red-950/20 dark:via-zinc-900 dark:to-red-950/10 shadow-md hover:shadow-lg transition-all duration-200">
+            <CardHeader className="pb-3">
+              <div className="flex items-start justify-between">
+                <div className="p-3 bg-red-600/10 text-red-600 dark:text-red-400 rounded-xl">
+                  <Video className="w-6 h-6" />
+                </div>
+                {youtubeCredential ? (
+                  <Badge className={youtubeCredential.active ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/20" : "bg-neutral-500/15 text-neutral-600 border-neutral-500/20"}>
+                    {youtubeCredential.active ? "Cookies Ativos" : "Desativado"}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline" className="text-zinc-500 border-dashed">
+                    Não configurado
+                  </Badge>
+                )}
+              </div>
+              <CardTitle className="text-lg font-bold mt-2">YouTube (Sessão)</CardTitle>
+              <CardDescription className="text-xs">
+                Sessão e cookies para download automático de vídeos de cursos e migração para o Cloudflare R2.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4 pt-1">
+              <div className="text-xs space-y-1 text-muted-foreground bg-red-50/60 dark:bg-red-950/30 p-2.5 rounded-lg border border-red-100 dark:border-red-900/40">
+                <div className="flex justify-between">
+                  <span>Sessão:</span>
+                  <span className="font-mono font-medium text-foreground">
+                    {youtubeCredential?.config?.cookies ? 'Carregada' : 'Não configurada'}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Acesso:</span>
+                  <span className="font-medium text-foreground">Exclusivo Grupo 1</span>
+                </div>
+              </div>
+              <Button
+                onClick={() => setIsYouTubeModalOpen(true)}
+                className="w-full gap-2 bg-red-600 hover:bg-red-700 text-white shadow-sm"
+              >
+                <Zap className="w-4 h-4 text-red-200" />
+                {youtubeCredential ? 'Gerenciar Cookies & Testar' : 'Configurar Cookies'}
+              </Button>
+            </CardContent>
+          </Card>
         </div>
       )}
 
@@ -614,6 +662,14 @@ export default function IntegrationsList() {
         open={isEvolutionModalOpen}
         onOpenChange={setIsEvolutionModalOpen}
         initialCredential={evolutionCredential}
+        onSaved={refetchList}
+      />
+
+      {/* Modal Específico YouTube Cookies */}
+      <YouTubeConfigDialog
+        open={isYouTubeModalOpen}
+        onOpenChange={setIsYouTubeModalOpen}
+        initialCredential={youtubeCredential}
         onSaved={refetchList}
       />
 

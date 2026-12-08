@@ -31,3 +31,5 @@ deployment/backup/crontab.example
 deployment/backup/mysql-backup.sh
 deployment/monitor.sh
 deployment/monitoring.md
+bin/yt-dlp
+
