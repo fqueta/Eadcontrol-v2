@@ -125,20 +125,24 @@ class R2MediaStorageAdapter implements MediaStorageAdapterInterface
         }
 
         try {
-            $objects = $this->client->listObjectsV2([
+            $paginator = $this->client->getPaginator('ListObjectsV2', [
                 'Bucket' => $this->bucket,
                 'Prefix' => $prefix,
             ]);
 
-            if (!empty($objects['Contents'])) {
-                $deleteKeys = array_map(function ($item) {
-                    return ['Key' => $item['Key']];
-                }, $objects['Contents']);
+            foreach ($paginator as $page) {
+                $contents = $page['Contents'] ?? [];
+                if (empty($contents)) {
+                    continue;
+                }
 
-                $this->client->deleteObjects([
-                    'Bucket' => $this->bucket,
-                    'Delete' => ['Objects' => $deleteKeys],
-                ]);
+                $deleteKeys = array_map(fn ($item) => ['Key' => $item['Key']], $contents);
+                foreach (array_chunk($deleteKeys, 1000) as $chunk) {
+                    $this->client->deleteObjects([
+                        'Bucket' => $this->bucket,
+                        'Delete' => ['Objects' => $chunk],
+                    ]);
+                }
             }
             return true;
         } catch (\Throwable $e) {

@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { useFormContext, useWatch, useFieldArray } from 'react-hook-form';
-import { GripVertical, ChevronDown, ChevronUp, ChevronLeft, X, Plus, Loader2, PlayCircle, FileText, Layout, Download, CheckSquare, Clock, Youtube, Play, ExternalLink, UploadCloud, Film, AlertCircle, CheckCircle2, Maximize2, Trash2, Sparkles, FolderOpen, Search, RefreshCw } from 'lucide-react';
+import { GripVertical, ChevronDown, ChevronUp, ChevronLeft, X, Plus, Loader2, PlayCircle, FileText, Layout, Download, CheckSquare, Clock, Youtube, Play, ExternalLink, UploadCloud, Film, AlertCircle, CheckCircle2, Maximize2, Trash2, Sparkles, FolderOpen, Search, RefreshCw, Video } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -16,6 +16,7 @@ import { useToast } from '@/hooks/use-toast';
 import { getTenantApiUrl, getVersionApi } from '@/lib/qlib';
 import { normalizeMediaUrl } from '@/lib/mediaUrl';
 import { CustomVideoPlayer } from '@/components/common/CustomVideoPlayer';
+import { ScreenRecorderModal } from '@/components/recorder/ScreenRecorderModal';
 import type { MediaFile } from '@/types/media';
 import { AssessmentEditor } from './assessment';
 
@@ -312,6 +313,7 @@ export function CourseActivityItem({
 
     // Mediateca Picker State
     const [isMediaLibraryModalOpen, setIsMediaLibraryModalOpen] = useState(false);
+    const [isRecorderModalOpen, setIsRecorderModalOpen] = useState(false);
     const [mediaLibraryFiles, setMediaLibraryFiles] = useState<MediaFile[]>([]);
     const [mediaLibraryLoading, setMediaLibraryLoading] = useState(false);
     const [mediaLibrarySearch, setMediaLibrarySearch] = useState('');
@@ -565,6 +567,66 @@ export function CourseActivityItem({
         }
       };
     }, []);
+
+    const handleRecordedMediaCompleted = (mediaFile: MediaFile) => {
+      const targetUrl = mediaFile.hls_url || mediaFile.effective_stream_url || mediaFile.public_url;
+      if (targetUrl) {
+        onFieldChange('video_source', 'eadcontrol');
+        onFieldChange('video_url', targetUrl);
+      }
+      if (mediaFile.duration_seconds && mediaFile.duration_seconds > 0) {
+        onFieldChange('duracao', String(Math.round(mediaFile.duration_seconds)));
+        onFieldChange('unidade_duracao', 'seg');
+      }
+      if (!a.titulo && mediaFile.original_name) {
+        const cleanTitle = mediaFile.original_name.replace(/\.[^/.]+$/, '');
+        onFieldChange('titulo', cleanTitle);
+      }
+      setVideoFile(null);
+      setVideoUploadError(null);
+
+      const sourcePath = mediaFile.storage_path || mediaFile.public_url;
+      if (sourcePath && mediaFile.status !== 'ready') {
+        setIsTranscodingHls(true);
+        let attempts = 0;
+        const maxAttempts = 40;
+        if (transcodePollRef.current) clearInterval(transcodePollRef.current);
+
+        transcodePollRef.current = setInterval(async () => {
+          attempts++;
+          try {
+            const st = await integrationsService.checkTranscodeStatus(sourcePath);
+            if (st?.status === 'ready') {
+              if (st.master_url) {
+                onFieldChange('video_url', st.master_url);
+                onFieldChange('hls_master_url' as any, st.master_url);
+              }
+              if (st.thumbnail_url) {
+                onFieldChange('thumbnail_url' as any, st.thumbnail_url);
+              }
+              if (st.duration && (!a.duracao || a.duracao === '0' || Number(a.duracao) === 0)) {
+                onFieldChange('duracao', String(Math.round(st.duration)));
+                onFieldChange('unidade_duracao', 'seg');
+              }
+              setIsTranscodingHls(false);
+              if (transcodePollRef.current) clearInterval(transcodePollRef.current);
+              toast({
+                title: 'Streaming HLS Ativo!',
+                description: 'A gravação da aula foi otimizada para streaming instantâneo.',
+              });
+            } else if (st?.status === 'failed' || attempts >= maxAttempts) {
+              setIsTranscodingHls(false);
+              if (transcodePollRef.current) clearInterval(transcodePollRef.current);
+            }
+          } catch {
+            if (attempts >= maxAttempts) {
+              setIsTranscodingHls(false);
+              if (transcodePollRef.current) clearInterval(transcodePollRef.current);
+            }
+          }
+        }, 3000);
+      }
+    };
 
     const handleTriggerHlsOptimization = async () => {
       const currentUrl = (a as any).video_url;
@@ -1010,7 +1072,7 @@ export function CourseActivityItem({
                                        />
 
                                        {!videoFile ? (
-                                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                              {/* Opção 1: Do Computador */}
                                              <div
                                                 onClick={() => videoInputRef.current?.click()}
@@ -1043,6 +1105,24 @@ export function CourseActivityItem({
                                                    </p>
                                                    <p className="text-[11px] text-muted-foreground mt-0.5">
                                                       Reutilizar vídeos já enviados ou HLS
+                                                   </p>
+                                                </div>
+                                             </div>
+
+                                             {/* Opção 3: Gravar Aula (Tela / Câmera) */}
+                                             <div
+                                                onClick={() => setIsRecorderModalOpen(true)}
+                                                className="cursor-pointer border-2 border-dashed border-rose-300 dark:border-rose-800 hover:border-rose-500 transition-all rounded-xl p-4 flex flex-col items-center justify-center text-center gap-2 bg-rose-50/40 dark:bg-rose-950/20 hover:bg-rose-500/10 group/record"
+                                             >
+                                                <div className="w-10 h-10 rounded-full bg-rose-500/10 group-hover/record:bg-rose-500/20 flex items-center justify-center text-rose-600 dark:text-rose-400 transition-colors">
+                                                   <Video className="w-5 h-5" />
+                                                </div>
+                                                <div>
+                                                   <p className="text-xs font-semibold text-rose-950 dark:text-rose-200">
+                                                      Gravar Aula (Tela/Câmera)
+                                                   </p>
+                                                   <p className="text-[11px] text-muted-foreground mt-0.5">
+                                                      Estilo Loom para aulas longas
                                                    </p>
                                                 </div>
                                              </div>
@@ -1579,6 +1659,15 @@ export function CourseActivityItem({
                                          </div>
                                      </DialogContent>
                                  </Dialog>
+
+                                 <ScreenRecorderModal
+                                   open={isRecorderModalOpen}
+                                   onOpenChange={setIsRecorderModalOpen}
+                                   activityId={(a as any).activity_id || (a as any).id ? Number((a as any).activity_id || (a as any).id) : undefined}
+                                   defaultTitle={a.titulo || undefined}
+                                   contextMode="activity"
+                                   onCompleted={handleRecordedMediaCompleted}
+                                 />
                                  
                                  {!import.meta.env.VITE_YOUTUBE_API_KEY && ((a as any).video_source === 'youtube') && (
                                     <div className="flex items-center gap-2 text-[10px] text-amber-600 bg-amber-50 p-2 rounded-lg border border-amber-200/50 italic font-medium">

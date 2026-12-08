@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Film, Search, RefreshCw, Trash2, Link2, Play, Copy, Download, Shield, Loader2, BarChart3, HardDrive, AlertCircle, CheckCircle2, Clock, ScanSearch, ExternalLink, Settings2, X, Sparkles } from 'lucide-react';
+import { Film, Search, RefreshCw, Trash2, Link2, Play, Copy, Download, Shield, Loader2, BarChart3, HardDrive, AlertCircle, CheckCircle2, Clock, ScanSearch, ExternalLink, Settings2, X, Sparkles, Video } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -10,6 +10,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { useToast } from '@/hooks/use-toast';
 import { integrationsService } from '@/services/integrationsService';
 import { CustomVideoPlayer } from '@/components/common/CustomVideoPlayer';
+import { ScreenRecorderModal } from '@/components/recorder/ScreenRecorderModal';
+import { PendingRecordingsBanner } from '@/components/recorder/PendingRecordingsBanner';
 import type { MediaFile, MediaStats } from '@/types/media';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -74,6 +76,8 @@ export default function MediaLibrary() {
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [recorderOpen, setRecorderOpen] = useState(false);
+  const [pendingRefreshKey, setPendingRefreshKey] = useState(0);
   const searchTimeout = useRef<NodeJS.Timeout | null>(null);
 
   // Load data
@@ -318,6 +322,10 @@ export default function MediaLibrary() {
               Excluir {selected.size} selecionado(s)
             </Button>
           )}
+          <Button size="sm" onClick={() => setRecorderOpen(true)} className="bg-rose-600 hover:bg-rose-700 text-white">
+            <Video className="w-4 h-4 mr-1.5" />
+            Gravar Vídeo
+          </Button>
           <Button variant="outline" size="sm" onClick={() => loadData(page)} disabled={loading}>
             <RefreshCw className={`w-4 h-4 mr-1.5 ${loading ? 'animate-spin' : ''}`} />
             Atualizar
@@ -328,6 +336,15 @@ export default function MediaLibrary() {
           </Button>
         </div>
       </div>
+
+      {/* Gravações interrompidas recuperáveis */}
+      <PendingRecordingsBanner
+        refreshKey={pendingRefreshKey}
+        onRecovered={() => {
+          loadData(1);
+          setPendingRefreshKey((k) => k + 1);
+        }}
+      />
 
       {/* Stats cards */}
       {stats && (
@@ -574,6 +591,17 @@ export default function MediaLibrary() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* ── Estúdio de Gravação (Estilo Loom) ──────────────────────────── */}
+      <ScreenRecorderModal
+        open={recorderOpen}
+        onOpenChange={setRecorderOpen}
+        contextMode="library"
+        onCompleted={() => {
+          loadData(1);
+          setPendingRefreshKey((k) => k + 1);
+        }}
+      />
     </div>
   );
 }

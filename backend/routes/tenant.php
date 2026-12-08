@@ -734,6 +734,17 @@ Route::name('api.')->prefix('api/v1')->middleware([
         Route::post('media-files/{id}/download', [\App\Http\Controllers\api\MediaFileController::class, 'download'])->name('media-files.download');
         Route::apiResource('media-files', \App\Http\Controllers\api\MediaFileController::class, ['parameters' => ['media-files' => 'id']]);
 
+        // Gravação de Tela / Câmera estilo Loom (Web + Extensão Chrome)
+        Route::prefix('recordings')->name('recordings.')->group(function () {
+            Route::get('context', [\App\Http\Controllers\api\RecordingController::class, 'context'])->name('context');
+            Route::get('sessions/pending', [\App\Http\Controllers\api\RecordingController::class, 'pending'])->name('sessions.pending');
+            Route::post('sessions', [\App\Http\Controllers\api\RecordingController::class, 'store'])->name('sessions.store');
+            Route::post('sessions/{uuid}/parts/presign', [\App\Http\Controllers\api\RecordingController::class, 'presignParts'])->name('sessions.parts.presign');
+            Route::post('sessions/{uuid}/parts/ack', [\App\Http\Controllers\api\RecordingController::class, 'ackPart'])->name('sessions.parts.ack');
+            Route::post('sessions/{uuid}/complete', [\App\Http\Controllers\api\RecordingController::class, 'complete'])->name('sessions.complete');
+            Route::delete('sessions/{uuid}', [\App\Http\Controllers\api\RecordingController::class, 'destroy'])->name('sessions.destroy');
+        });
+
         // Rotas para cupons de desconto
         Route::get('cupons/{id}/usages', [\App\Http\Controllers\api\CupomController::class, 'usages'])->name('cupons.usages');
         Route::get('cupons/cursos-disponiveis', [\App\Http\Controllers\api\CupomController::class, 'cursosDisponiveis'])->name('cupons.cursos-disponiveis');

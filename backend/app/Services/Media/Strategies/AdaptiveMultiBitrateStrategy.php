@@ -2,11 +2,14 @@
 
 namespace App\Services\Media\Strategies;
 
+use App\Services\Media\Strategies\Concerns\ExtractsHlsMetadata;
 use Symfony\Component\Process\Process;
 use Illuminate\Support\Facades\Log;
 
 class AdaptiveMultiBitrateStrategy implements TranscoderStrategyInterface
 {
+    use ExtractsHlsMetadata;
+
     protected string $ffmpegBinary;
 
     public function __construct(?string $ffmpegBinary = null)
@@ -39,6 +42,9 @@ class AdaptiveMultiBitrateStrategy implements TranscoderStrategyInterface
             $this->ffmpegBinary,
             '-y',
             '-i', $inputFilePath,
+            '-map', '0:v:0',
+            '-map', '0:a:0?',
+            '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
             '-c:v', 'libx264',
             '-preset', 'veryfast',
             '-crf', '23',
@@ -64,7 +70,7 @@ class AdaptiveMultiBitrateStrategy implements TranscoderStrategyInterface
         }
 
         // Extrair thumbnail
-        $this->extractThumbnail($inputFilePath, $thumbnailPath);
+        $this->extractThumbnailResilient($inputFilePath, $thumbnailPath, $this->ffmpegBinary);
 
         $segments = glob(rtrim($outputDir, '/') . '/segment_*.ts') ?: [];
 
@@ -73,7 +79,7 @@ class AdaptiveMultiBitrateStrategy implements TranscoderStrategyInterface
             masterPlaylist: $playlistPath,
             thumbnail: file_exists($thumbnailPath) ? $thumbnailPath : null,
             segmentFiles: $segments,
-            durationSeconds: $this->extractDuration($inputFilePath)
+            durationSeconds: $this->extractDurationWithFallback($inputFilePath, $playlistPath, $this->ffmpegBinary)
         );
     }
 

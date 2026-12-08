@@ -2,6 +2,7 @@
 
 namespace App\Services\Media\Strategies;
 
+use App\Services\Media\Strategies\Concerns\ExtractsHlsMetadata;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
 
@@ -14,6 +15,8 @@ use Symfony\Component\Process\Process;
  */
 class CappedReencodeStrategy implements TranscoderStrategyInterface
 {
+    use ExtractsHlsMetadata;
+
     public const MAX_WIDTH = 1280;
     public const MAX_HEIGHT = 720;
 
@@ -79,7 +82,7 @@ class CappedReencodeStrategy implements TranscoderStrategyInterface
             return TranscodeResult::failure("Falha na normalização 720p: " . $process->getErrorOutput());
         }
 
-        $this->extractThumbnail($inputFilePath, $thumbnailPath);
+        $this->extractThumbnailResilient($inputFilePath, $thumbnailPath, $this->ffmpegBinary);
         $segments = glob(rtrim($outputDir, '/') . '/segment_*.ts') ?: [];
 
         return TranscodeResult::success(
@@ -87,7 +90,7 @@ class CappedReencodeStrategy implements TranscoderStrategyInterface
             masterPlaylist: $playlistPath,
             thumbnail: file_exists($thumbnailPath) ? $thumbnailPath : null,
             segmentFiles: $segments,
-            durationSeconds: $this->extractDuration($inputFilePath)
+            durationSeconds: $this->extractDurationWithFallback($inputFilePath, $playlistPath, $this->ffmpegBinary)
         );
     }
 

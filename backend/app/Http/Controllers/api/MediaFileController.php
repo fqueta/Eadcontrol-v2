@@ -195,8 +195,8 @@ class MediaFileController extends Controller
                     $key = $object['Key'];
                     $size = $object['Size'];
 
-                    // Coletar MP4s originais (excluindo pastas HLS)
-                    if (preg_match('/\.mp4$/i', $key) && !str_contains($key, '/hls/')) {
+                    // Coletar vídeos originais suportados (excluindo pastas HLS)
+                    if (preg_match('/\.(mp4|webm|mov|mkv)$/i', $key) && !str_contains($key, '/hls/')) {
                         $mp4Files[$key] = $size;
                     }
 

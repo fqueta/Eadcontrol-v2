@@ -18,7 +18,7 @@ class TranscodeVideoHlsJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $timeout = 1800; // 30 minutos
+    public int $timeout = 3600; // 60 minutos para aulas longas
     public int $tries = 2;
 
     public string $sourcePath = '';
@@ -184,13 +184,17 @@ class TranscodeVideoHlsJob implements ShouldQueue
                           ->orWhere('storage_path', 'like', "%{$r2Key}%");
                     });
                 }
-                $mfQuery->update([
-                    'status'           => 'ready',
-                    'hls_path'         => $hlsKey,
-                    'hls_url'          => $result['master_url'],
-                    'thumbnail_url'    => $result['thumbnail_url'] ?? null,
-                    'duration_seconds' => (int) ($result['duration'] ?? 0),
-                ]);
+                $updateData = [
+                    'status'        => 'ready',
+                    'hls_path'      => $hlsKey,
+                    'hls_url'       => $result['master_url'],
+                    'thumbnail_url' => $result['thumbnail_url'] ?? null,
+                ];
+                $finalDuration = (int) ($result['duration'] ?? 0);
+                if ($finalDuration > 0) {
+                    $updateData['duration_seconds'] = $finalDuration;
+                }
+                $mfQuery->update($updateData);
             } catch (\Throwable $e) {
                 Log::warning("Erro ao atualizar MediaFile: " . $e->getMessage());
             }

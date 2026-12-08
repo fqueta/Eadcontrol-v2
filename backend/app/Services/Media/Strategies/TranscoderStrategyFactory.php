@@ -15,6 +15,11 @@ class TranscoderStrategyFactory
             return new AdaptiveMultiBitrateStrategy();
         }
 
+        $ext = strtolower(pathinfo($inputFilePath, PATHINFO_EXTENSION));
+        if (($options['source'] ?? null) === 'screen_recorder' || $ext === 'webm') {
+            return new ScreenRecordingTranscodeStrategy();
+        }
+
         // Teto automático de 720p: originais maiores são normalizados (uma
         // passada H.264) antes de fatiar — arquivos menores seguem via remux.
         if (self::exceedsResolutionCap($inputFilePath)) {

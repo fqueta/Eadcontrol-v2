@@ -4,8 +4,8 @@ namespace App\Services\Media;
 
 use App\Services\Media\Storage\MediaStorageAdapterInterface;
 use App\Services\Media\Storage\R2MediaStorageAdapter;
+use App\Services\Media\Strategies\ScreenRecordingTranscodeStrategy;
 use App\Services\Media\Strategies\TranscoderStrategyFactory;
-use App\Services\Media\Strategies\AdaptiveMultiBitrateStrategy;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -37,8 +37,10 @@ class HlsTranscoderService
     public function processToHls(string $sourcePath, array $options = []): array
     {
         $processId = Str::uuid()->toString();
+        $r2Key = (new R2StorageService())->extractObjectKey($sourcePath);
+        $ext = strtolower(preg_replace('/[^a-z0-9]/i', '', pathinfo($r2Key, PATHINFO_EXTENSION) ?: 'mp4') ?: 'mp4');
         $tempDir = storage_path("app/temp/transcode_{$processId}");
-        $tempInputFile = "{$tempDir}/source_video.mp4";
+        $tempInputFile = "{$tempDir}/source_video.{$ext}";
         $tempOutputDir = "{$tempDir}/hls";
 
         try {
@@ -46,7 +48,7 @@ class HlsTranscoderService
                 mkdir($tempOutputDir, 0775, true);
             }
 
-            // 1. Download do MP4 original armazenado no Cloudflare R2
+            // 1. Download do arquivo original armazenado no Cloudflare R2
             Log::info("Iniciando download do vídeo original do R2: {$sourcePath}");
             $downloadOk = $this->storage->downloadFile($sourcePath, $tempInputFile);
             if (!$downloadOk || !file_exists($tempInputFile) || filesize($tempInputFile) === 0) {
@@ -59,11 +61,14 @@ class HlsTranscoderService
 
             $result = $strategy->transcode($tempInputFile, $tempOutputDir, $options);
 
-            // Se a estratégia rápida falhar (ex: por incompatibilidade de stream), tenta fallback para reencode
-            if (!$result->success && $strategy->getName() !== 'adaptive_reencode_hls') {
-                Log::warning("Estratégia rápida falhou. Tentando fallback para AdaptiveMultiBitrateStrategy...");
-                $fallbackStrategy = new AdaptiveMultiBitrateStrategy();
+            // Se a estratégia rápida falhar (ex: por incompatibilidade de stream), tenta fallback respeitando o teto 720p
+            if (!$result->success && !in_array($strategy->getName(), ['screen_recording_720p_hls', 'capped_720p_hls'], true)) {
+                Log::warning("Estratégia {$strategy->getName()} falhou. Tentando fallback para ScreenRecordingTranscodeStrategy (720p)...");
+                $fallbackStrategy = new ScreenRecordingTranscodeStrategy();
                 $result = $fallbackStrategy->transcode($tempInputFile, $tempOutputDir, $options);
+                if ($result->success) {
+                    $strategy = $fallbackStrategy;
+                }
             }
 
             if (!$result->success) {
@@ -72,7 +77,6 @@ class HlsTranscoderService
 
             // 3. Determinar pasta remota HLS de destino no Cloudflare R2
             // Ex: "default/videos/hls/uuid"
-            $r2Key = (new R2StorageService())->extractObjectKey($sourcePath);
             $dirName = dirname($r2Key);
             $baseName = pathinfo($r2Key, PATHINFO_FILENAME);
             $remoteHlsDir = "{$dirName}/hls/{$baseName}";
@@ -86,6 +90,11 @@ class HlsTranscoderService
                 ? $uploadedFiles['thumbnail.jpg']
                 : (file_exists("{$tempOutputDir}/thumbnail.jpg") ? $this->storage->getUrl("{$remoteHlsDir}/thumbnail.jpg") : null);
 
+            $duration = (int) ($result->durationSeconds ?? 0);
+            if ($duration <= 0 && !empty($options['duration_hint'])) {
+                $duration = (int) $options['duration_hint'];
+            }
+
             Log::info("Transcodificação HLS concluída com sucesso! URL mestre: {$masterUrl}");
 
             return [
@@ -94,7 +103,7 @@ class HlsTranscoderService
                 'master_path' => "{$remoteHlsDir}/master.m3u8",
                 'thumbnail_url' => $thumbnailUrl,
                 'thumbnail_path' => $thumbnailUrl ? "{$remoteHlsDir}/thumbnail.jpg" : null,
-                'duration' => $result->durationSeconds,
+                'duration' => $duration,
                 'segments_count' => count($result->segmentFiles),
                 'strategy' => $strategy->getName(),
             ];

@@ -4,6 +4,7 @@ namespace App\Services\Media;
 
 use App\Http\Controllers\api\ApiCredentialController;
 use Aws\S3\S3Client;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 class R2StorageService
@@ -75,7 +76,8 @@ class R2StorageService
                             'AllowedHeaders' => ['*'],
                             'AllowedMethods' => ['GET', 'PUT', 'POST', 'HEAD', 'DELETE'],
                             'AllowedOrigins' => ['*'],
-                            'MaxAgeSeconds' => 3600,
+                            'ExposeHeaders'  => ['ETag'],
+                            'MaxAgeSeconds'  => 3600,
                         ],
                     ],
                 ],
@@ -84,6 +86,239 @@ class R2StorageService
         } catch (\Throwable $e) {
             \Log::warning("R2StorageService: erro ao configurar CORS no bucket {$this->bucket}: " . $e->getMessage());
             return false;
+        }
+    }
+
+    /**
+     * Garante CORS com cache para evitar chamadas repetidas ao iniciar sessões multipart.
+     * Falha silenciosamente caso a credencial não tenha permissão de PutBucketCors.
+     */
+    public function ensureCorsCached(): void
+    {
+        if (!$this->isConfigured()) {
+            return;
+        }
+
+        $tenantId = tenancy()->tenant?->id ?? 'default';
+        $cacheKey = "r2_cors_multipart_ensured:{$tenantId}:{$this->bucket}";
+
+        try {
+            Cache::remember($cacheKey, 21600, fn () => $this->ensureCors());
+        } catch (\Throwable $e) {
+            \Log::debug("R2StorageService: falha ao garantir CORS em cache: " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Inicia um upload multipart no Cloudflare R2.
+     *
+     * @return array{upload_id: string, path: string, public_url: string}
+     */
+    public function createMultipartUpload(string $path, string $mimeType = 'video/webm'): array
+    {
+        if (!$this->isConfigured()) {
+            throw new \RuntimeException("Cloudflare R2 não está configurado neste tenant.");
+        }
+
+        $cleanPath = ltrim($path, '/');
+        $result = $this->client->createMultipartUpload([
+            'Bucket'      => $this->bucket,
+            'Key'         => $cleanPath,
+            'ContentType' => $mimeType,
+        ]);
+
+        $uploadId = (string) ($result['UploadId'] ?? '');
+        if ($uploadId === '') {
+            throw new \RuntimeException("Cloudflare R2 não retornou UploadId para o upload multipart.");
+        }
+
+        return [
+            'upload_id'  => $uploadId,
+            'path'       => $cleanPath,
+            'public_url' => $this->getPublicUrl($cleanPath),
+        ];
+    }
+
+    /**
+     * Gera uma URL pré-assinada para envio de uma parte individual (UploadPart).
+     * Não inclui ContentType no comando assinado para compatibilidade com PUT direto do navegador.
+     *
+     * @return array{part_number: int, upload_url: string, expires_in_minutes: int}
+     */
+    public function createPresignedPartUrl(string $path, string $uploadId, int $partNumber, int $expiresMinutes = 60): array
+    {
+        if (!$this->isConfigured()) {
+            throw new \RuntimeException("Cloudflare R2 não está configurado neste tenant.");
+        }
+
+        $cleanPath = ltrim($path, '/');
+        $cmd = $this->client->getCommand('UploadPart', [
+            'Bucket'     => $this->bucket,
+            'Key'        => $cleanPath,
+            'UploadId'   => $uploadId,
+            'PartNumber' => $partNumber,
+        ]);
+
+        $request = $this->client->createPresignedRequest($cmd, "+{$expiresMinutes} minutes");
+
+        return [
+            'part_number'        => $partNumber,
+            'upload_url'         => (string) $request->getUri(),
+            'expires_in_minutes' => $expiresMinutes,
+        ];
+    }
+
+    /**
+     * Conclui um upload multipart no Cloudflare R2 juntando todas as partes confirmadas.
+     *
+     * @param array<int, array{part_number?: int, PartNumber?: int, etag?: string, ETag?: string}> $parts
+     * @return array{path: string, public_url: string, etag: string, size_bytes: int}
+     */
+    public function completeMultipartUpload(string $path, string $uploadId, array $parts): array
+    {
+        if (!$this->isConfigured()) {
+            throw new \RuntimeException("Cloudflare R2 não está configurado neste tenant.");
+        }
+
+        $cleanPath = ltrim($path, '/');
+        $normalizedParts = [];
+
+        foreach ($parts as $part) {
+            $partNumber = (int) ($part['PartNumber'] ?? $part['part_number'] ?? 0);
+            $rawEtag = trim((string) ($part['ETag'] ?? $part['etag'] ?? ''));
+            if ($partNumber <= 0 || $rawEtag === '') {
+                continue;
+            }
+
+            $normalizedParts[$partNumber] = [
+                'PartNumber' => $partNumber,
+                'ETag'       => '"' . trim($rawEtag, '"') . '"',
+            ];
+        }
+
+        if (empty($normalizedParts)) {
+            throw new \InvalidArgumentException("Nenhuma parte válida informada para concluir o upload multipart.");
+        }
+
+        ksort($normalizedParts);
+
+        $result = $this->client->completeMultipartUpload([
+            'Bucket'          => $this->bucket,
+            'Key'             => $cleanPath,
+            'UploadId'        => $uploadId,
+            'MultipartUpload' => [
+                'Parts' => array_values($normalizedParts),
+            ],
+        ]);
+
+        $head = $this->headObject($cleanPath);
+
+        return [
+            'path'       => $cleanPath,
+            'public_url' => $this->getPublicUrl($cleanPath),
+            'etag'       => trim((string) ($result['ETag'] ?? ($head['etag'] ?? '')), '"'),
+            'size_bytes' => (int) ($head['size_bytes'] ?? 0),
+        ];
+    }
+
+    /**
+     * Aborta um upload multipart em andamento no Cloudflare R2.
+     */
+    public function abortMultipartUpload(string $path, string $uploadId): bool
+    {
+        if (!$this->isConfigured()) {
+            return false;
+        }
+
+        $cleanPath = ltrim($path, '/');
+        try {
+            $this->client->abortMultipartUpload([
+                'Bucket'   => $this->bucket,
+                'Key'      => $cleanPath,
+                'UploadId' => $uploadId,
+            ]);
+            return true;
+        } catch (\Throwable $e) {
+            \Log::warning("R2StorageService: erro ao abortar multipart {$cleanPath} ({$uploadId}): " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Lista partes já enviadas para um upload multipart no Cloudflare R2.
+     *
+     * @return array<int, array{part_number: int, etag: string, size_bytes: int}>
+     */
+    public function listUploadedParts(string $path, string $uploadId): array
+    {
+        if (!$this->isConfigured()) {
+            return [];
+        }
+
+        $cleanPath = ltrim($path, '/');
+        $collected = [];
+        $partMarker = 0;
+
+        try {
+            do {
+                $params = [
+                    'Bucket'   => $this->bucket,
+                    'Key'      => $cleanPath,
+                    'UploadId' => $uploadId,
+                ];
+                if ($partMarker > 0) {
+                    $params['PartNumberMarker'] = $partMarker;
+                }
+
+                $response = $this->client->listParts($params);
+                foreach ($response['Parts'] ?? [] as $part) {
+                    $collected[] = [
+                        'part_number' => (int) ($part['PartNumber'] ?? 0),
+                        'etag'        => trim((string) ($part['ETag'] ?? ''), '"'),
+                        'size_bytes'  => (int) ($part['Size'] ?? 0),
+                    ];
+                }
+
+                $isTruncated = (bool) ($response['IsTruncated'] ?? false);
+                $partMarker = (int) ($response['NextPartNumberMarker'] ?? 0);
+            } while ($isTruncated && $partMarker > 0);
+        } catch (\Throwable $e) {
+            \Log::warning("R2StorageService: erro ao listar partes multipart {$cleanPath}: " . $e->getMessage());
+        }
+
+        return $collected;
+    }
+
+    /**
+     * Consulta metadados (tamanho, tipo, etag) de um objeto no Cloudflare R2 via HEAD.
+     *
+     * @return array{size_bytes: int, content_type: string, etag: string}|null
+     */
+    public function headObject(string $pathOrUrl): ?array
+    {
+        if (!$this->isConfigured()) {
+            return null;
+        }
+
+        $key = $this->extractObjectKey($pathOrUrl);
+        if (empty($key)) {
+            return null;
+        }
+
+        try {
+            $res = $this->client->headObject([
+                'Bucket' => $this->bucket,
+                'Key'    => $key,
+            ]);
+
+            return [
+                'size_bytes'   => (int) ($res['ContentLength'] ?? 0),
+                'content_type' => (string) ($res['ContentType'] ?? ''),
+                'etag'         => trim((string) ($res['ETag'] ?? ''), '"'),
+            ];
+        } catch (\Throwable $e) {
+            \Log::debug("R2StorageService: headObject falhou para {$key}: " . $e->getMessage());
+            return null;
         }
     }
 

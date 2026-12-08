@@ -34,7 +34,7 @@ return [
     | Exemplo: ['http://localhost:4000', 'https://meusite.com']
     |
     */
-    'allowed_origins' => [
+    'allowed_origins' => array_values(array_filter(array_merge([
          // API subdomains
         'https://api-educar.eadcontrol.com.br',
         'https://api-aeroclube.eadcontrol.com.br',
@@ -66,7 +66,7 @@ return [
         'http://eadcontrol1.localhost:8080',
         'http://api-eaddemo.localhost:8000',
         'http://eaddemo.localhost:5173',
-    ],
+    ], array_map('trim', explode(',', (string) env('CORS_CHROME_EXTENSION_ORIGINS', '')))))),
 
     /*
     |--------------------------------------------------------------------------
