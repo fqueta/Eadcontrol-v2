@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Film, Search, RefreshCw, Trash2, Link2, Play, Copy, Download, Shield, Loader2, BarChart3, HardDrive, AlertCircle, CheckCircle2, Clock, ScanSearch, ExternalLink, Settings2, X, Sparkles, Video, Puzzle } from 'lucide-react';
+import { Film, Search, RefreshCw, Trash2, Link2, Play, Copy, Download, Shield, Loader2, BarChart3, HardDrive, AlertCircle, CheckCircle2, Clock, ScanSearch, ExternalLink, Settings2, X, Sparkles, Video, Puzzle, Pencil } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -78,7 +78,37 @@ export default function MediaLibrary() {
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [recorderOpen, setRecorderOpen] = useState(false);
   const [extensionModalOpen, setExtensionModalOpen] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<MediaFile | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [renaming, setRenaming] = useState(false);
   const [pendingRefreshKey, setPendingRefreshKey] = useState(0);
+
+  const handleRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameTarget) return;
+    const trimmed = renameValue.trim();
+    if (!trimmed) return;
+    setRenaming(true);
+    try {
+      const res = await integrationsService.updateMediaFile(renameTarget.id, { original_name: trimmed });
+      const updated = res?.media_file;
+      setFiles((prev) =>
+        prev.map((item) =>
+          item.id === renameTarget.id ? { ...item, original_name: updated?.original_name ?? trimmed } : item
+        )
+      );
+      toast({ title: 'Vídeo renomeado com sucesso!' });
+      setRenameTarget(null);
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao renomear vídeo',
+        description: err?.response?.data?.message || err?.message || 'Tente novamente.',
+        variant: 'destructive',
+      });
+    } finally {
+      setRenaming(false);
+    }
+  };
 
   const chromeExtensionStoreUrl = (import.meta.env.VITE_CHROME_EXTENSION_URL as string | undefined)?.trim() || '';
   const currentApiBaseUrl = (() => {
@@ -441,6 +471,7 @@ export default function MediaLibrary() {
               isOptimizing={optimizingIds.has(f.id)}
               onToggleSelect={() => toggleSelect(f.id)}
               onPreview={() => setPreviewFile(f)}
+              onRename={() => { setRenameTarget(f); setRenameValue(f.original_name || ''); }}
               onDelete={() => setDeleteTarget(f)}
               onShare={() => { setShareTarget(f); setShareResult(null); }}
               onCopyUrl={() => handleCopyUrl(f.effective_stream_url || f.hls_url || f.public_url || '')}
@@ -627,6 +658,43 @@ export default function MediaLibrary() {
         }}
       />
 
+      {/* ── Renomear Vídeo ────────────────────────────────────────────── */}
+      <Dialog open={!!renameTarget} onOpenChange={(open) => { if (!open) setRenameTarget(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Pencil className="w-4 h-4 text-violet-600" />
+              Renomear Vídeo
+            </DialogTitle>
+            <DialogDescription>
+              Altere o nome de exibição do arquivo na Mediateca.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleRename} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="rename-video-input">Nome do vídeo</Label>
+              <Input
+                id="rename-video-input"
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                placeholder="Ex: Aula 01 - Introdução.mp4"
+                maxLength={255}
+                autoFocus
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setRenameTarget(null)} disabled={renaming}>
+                Cancelar
+              </Button>
+              <Button type="submit" disabled={renaming || !renameValue.trim()}>
+                {renaming && <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />}
+                Salvar nome
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
       {/* ── Instalar Extensão do Chrome ────────────────────────────────── */}
       <Dialog open={extensionModalOpen} onOpenChange={setExtensionModalOpen}>
         <DialogContent className="max-w-lg">
@@ -724,6 +792,7 @@ interface MediaCardProps {
   isOptimizing?: boolean;
   onToggleSelect: () => void;
   onPreview: () => void;
+  onRename: () => void;
   onDelete: () => void;
   onShare: () => void;
   onCopyUrl: () => void;
@@ -732,7 +801,7 @@ interface MediaCardProps {
   onTranscodeHls: () => void;
 }
 
-function MediaCard({ file, isSelected, isOptimizing, onToggleSelect, onPreview, onDelete, onShare, onCopyUrl, onToggleDownload, onDownload, onTranscodeHls }: MediaCardProps) {
+function MediaCard({ file, isSelected, isOptimizing, onToggleSelect, onPreview, onRename, onDelete, onShare, onCopyUrl, onToggleDownload, onDownload, onTranscodeHls }: MediaCardProps) {
   return (
     <div
       className={`group relative flex flex-col rounded-xl border bg-card overflow-hidden transition-all hover:border-violet-700/50 hover:shadow-lg hover:shadow-violet-950/20 ${isSelected ? 'border-violet-500 ring-1 ring-violet-500/50' : 'border-border'}`}
@@ -841,6 +910,9 @@ function MediaCard({ file, isSelected, isOptimizing, onToggleSelect, onPreview, 
         </Button>
         <Button id={`btn-copy-${file.id}`} size="icon" variant="ghost" className="h-7 w-7" onClick={onCopyUrl} title="Copiar URL">
           <Copy className="w-3.5 h-3.5" />
+        </Button>
+        <Button id={`btn-rename-${file.id}`} size="icon" variant="ghost" className="h-7 w-7" onClick={onRename} title="Renomear vídeo">
+          <Pencil className="w-3.5 h-3.5" />
         </Button>
         {file.allow_download && (
           <Button id={`btn-dl-${file.id}`} size="icon" variant="ghost" className="h-7 w-7" onClick={onDownload} title="Download">
