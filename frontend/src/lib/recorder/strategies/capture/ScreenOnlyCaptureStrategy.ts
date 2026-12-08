@@ -31,22 +31,17 @@ export class ScreenOnlyCaptureStrategy implements CaptureStrategy {
     const maxW = config.quality === '1080p' ? 1920 : 1280;
     const maxH = config.quality === '1080p' ? 1080 : 720;
 
-    const micStream = await acquireMicrophone(config);
+    // Chama getDisplayMedia primeiro para manter a ativação transitória do clique do usuário
+    const screenStream = await navigator.mediaDevices.getDisplayMedia({
+      video: {
+        frameRate: { ideal: 30, max: 30 },
+        width: { ideal: maxW },
+        height: { ideal: maxH },
+      },
+      audio: config.captureSystemAudio,
+    });
 
-    let screenStream: MediaStream;
-    try {
-      screenStream = await navigator.mediaDevices.getDisplayMedia({
-        video: {
-          frameRate: { ideal: 30, max: 30 },
-          width: { ideal: maxW },
-          height: { ideal: maxH },
-        },
-        audio: config.captureSystemAudio,
-      });
-    } catch (err) {
-      micStream?.getTracks().forEach((t) => t.stop());
-      throw err;
-    }
+    const micStream = await acquireMicrophone(config);
 
     const audioMixer = new AudioMixer(micStream, screenStream);
     const mixedAudioTrack = audioMixer.getOutputTrack();

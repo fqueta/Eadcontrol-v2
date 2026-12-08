@@ -14,6 +14,16 @@ export class ScreenWithCameraCaptureStrategy implements CaptureStrategy {
     const maxW = config.quality === '1080p' ? 1920 : 1280;
     const maxH = config.quality === '1080p' ? 1080 : 720;
 
+    // Chama getDisplayMedia primeiro para manter a ativação transitória do clique do usuário
+    const screenStream = await navigator.mediaDevices.getDisplayMedia({
+      video: {
+        frameRate: { ideal: 30, max: 30 },
+        width: { ideal: maxW },
+        height: { ideal: maxH },
+      },
+      audio: config.captureSystemAudio,
+    });
+
     let cameraStream: MediaStream | null = null;
     try {
       cameraStream = await navigator.mediaDevices.getUserMedia({
@@ -47,23 +57,9 @@ export class ScreenWithCameraCaptureStrategy implements CaptureStrategy {
           .catch(() => null);
       }
       if (!cameraStream) {
+        screenStream.getTracks().forEach((t) => t.stop());
         throw err;
       }
-    }
-
-    let screenStream: MediaStream;
-    try {
-      screenStream = await navigator.mediaDevices.getDisplayMedia({
-        video: {
-          frameRate: { ideal: 30, max: 30 },
-          width: { ideal: maxW },
-          height: { ideal: maxH },
-        },
-        audio: config.captureSystemAudio,
-      });
-    } catch (err) {
-      cameraStream?.getTracks().forEach((t) => t.stop());
-      throw err;
     }
 
     const compositor = new CanvasCompositor({
