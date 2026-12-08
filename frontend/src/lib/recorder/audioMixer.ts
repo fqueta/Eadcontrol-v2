@@ -29,7 +29,7 @@ export class AudioMixer {
       this.audioCtx.resume().catch(() => {});
     }
 
-    this.destination = this.audioCtx.createMediaStreamAudioDestination();
+    this.destination = this.audioCtx.createMediaStreamDestination();
 
     if (micAudioTracks.length > 0 && micStream) {
       const micSource = this.audioCtx.createMediaStreamSource(new MediaStream([micAudioTracks[0]]));

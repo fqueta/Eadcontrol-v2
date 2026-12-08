@@ -451,8 +451,8 @@ export function ScreenRecorderModal({
             ) : null}
 
             {snapshot.error && (
-              <div className="p-3.5 rounded-xl border border-amber-500/40 bg-amber-950/20 text-amber-200 text-xs flex items-start gap-2.5">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+              <div className="p-3.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200 text-xs flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                 <div>
                   <p className="font-semibold">Atenção</p>
                   <p className="mt-0.5">{snapshot.error}</p>
