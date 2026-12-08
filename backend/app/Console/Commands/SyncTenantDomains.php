@@ -34,6 +34,10 @@ class SyncTenantDomains extends Command
         'api-aeroclubejf' => [
             'api-aeroclubejf2.eadcontrol.com.br',
         ],
+        'app' => [
+            'app.eadcontrol.com.br',
+            'api-app.eadcontrol.com.br',
+        ],
     ];
 
     public function handle(): int
