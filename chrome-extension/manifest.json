@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "EadControl Recorder",
+  "version": "1.0.0",
+  "description": "Grave tela e câmera estilo Loom com upload contínuo para o EadControl (Cloudflare R2 + HLS).",
+  "permissions": [
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://*.eadcontrol.com.br/*",
+    "https://*.incluireeducar.com.br/*",
+    "https://*.hairacademycursos.com.br/*",
+    "https://*.r2.cloudflarestorage.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "EadControl Recorder"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "commands": {
+    "toggle-pause": {
+      "suggested_key": {
+        "default": "Alt+Shift+P"
+      },
+      "description": "Pausar ou retomar a gravação"
+    },
+    "stop-recording": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Concluir e salvar a gravação"
+    }
+  }
+}

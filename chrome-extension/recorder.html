@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>EadControl — Estúdio de Gravação</title>
+  <link rel="stylesheet" href="popup.css" />
+  <style>
+    body { width: 100%; min-height: 100vh; }
+    .container { max-width: 440px; margin: 0 auto; }
+    .preview-box {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #0f172a;
+      border-radius: 10px;
+      overflow: hidden;
+      position: relative;
+    }
+    .preview-box video {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    .rec-bar {
+      background: #0f172a;
+      color: #f8fafc;
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .timer { font-family: monospace; font-size: 16px; font-weight: 700; }
+    .row { display: flex; gap: 8px; }
+    .row > * { flex: 1; }
+    .check-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      padding: 4px 0;
+    }
+    .success-box {
+      background: #ecfdf5;
+      border: 1px solid #6ee7b7;
+      color: #065f46;
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="brand">
+        <span class="dot"></span>
+        <h1>Estúdio EadControl</h1>
+      </div>
+      <span id="statusBadge" class="badge idle">Pronto</span>
+    </header>
+
+    <div id="errorBox" class="alert hidden" style="margin-bottom: 10px;"></div>
+
+    <!-- Setup -->
+    <section id="setupSection" class="card">
+      <label class="field">
+        <span>Título da gravação</span>
+        <input id="titleInput" type="text" placeholder="Ex: Aula 01 - Introdução" />
+      </label>
+
+      <label class="field">
+        <span>Modo de captura</span>
+        <select id="modeSelect">
+          <option value="screen">Somente Tela (mais leve)</option>
+          <option value="camera">Somente Câmera</option>
+        </select>
+      </label>
+
+      <label class="field">
+        <span>Qualidade</span>
+        <select id="qualitySelect">
+          <option value="720p">720p HD (Recomendado)</option>
+          <option value="1080p">1080p Full HD</option>
+        </select>
+      </label>
+
+      <div class="check-row">
+        <span>Microfone</span>
+        <input id="micCheck" type="checkbox" checked />
+      </div>
+      <div class="check-row">
+        <span>Áudio da aba / sistema</span>
+        <input id="sysAudioCheck" type="checkbox" checked />
+      </div>
+
+      <button id="startBtn" class="btn primary full">Iniciar Gravação</button>
+    </section>
+
+    <!-- Gravando -->
+    <section id="recordingSection" class="card hidden">
+      <div class="rec-bar">
+        <div>
+          <span id="recIndicator" style="color:#fb7185;font-weight:700;">● REC</span>
+          <span id="timerDisplay" class="timer" style="margin-left:8px;">00:00</span>
+        </div>
+        <button id="pipBtn" class="btn amber small">Flutuante (PiP)</button>
+      </div>
+
+      <div class="preview-box">
+        <video id="previewVideo" muted autoplay playsinline></video>
+      </div>
+
+      <div id="uploadInfo" class="muted">Aguardando envio das partes para a nuvem...</div>
+
+      <div class="row">
+        <button id="pauseBtn" class="btn secondary">Pausar (Alt+Shift+P)</button>
+        <button id="stopBtn" class="btn primary">Concluir (Alt+Shift+S)</button>
+      </div>
+    </section>
+
+    <!-- Concluído -->
+    <section id="doneSection" class="card hidden">
+      <div class="success-box">
+        <strong>Gravação enviada com sucesso!</strong>
+        <span id="doneInfo">O vídeo já está sendo convertido para streaming HLS na sua Mediateca.</span>
+      </div>
+      <button id="newRecBtn" class="btn primary full">Nova Gravação</button>
+    </section>
+  </div>
+
+  <script src="recorder.js"></script>
+</body>
+</html>

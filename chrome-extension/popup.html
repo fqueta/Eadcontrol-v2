@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>EadControl Recorder</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="brand">
+        <span class="dot"></span>
+        <h1>EadControl Recorder</h1>
+      </div>
+      <span id="statusBadge" class="badge idle">Pronto</span>
+    </header>
+
+    <!-- Seção de Login -->
+    <section id="loginSection" class="card hidden">
+      <p class="subtitle">Conecte sua conta do EadControl para gravar direto na nuvem.</p>
+      <label class="field">
+        <span>URL da API do Tenant</span>
+        <input id="apiBaseUrl" type="url" placeholder="https://api-app.eadcontrol.com.br/api/v1" />
+      </label>
+      <label class="field">
+        <span>E-mail</span>
+        <input id="email" type="email" placeholder="seu@email.com" />
+      </label>
+      <label class="field">
+        <span>Senha</span>
+        <input id="password" type="password" placeholder="••••••••" />
+      </label>
+      <div id="loginError" class="alert hidden"></div>
+      <button id="loginBtn" class="btn primary full">Entrar</button>
+    </section>
+
+    <!-- Seção Autenticada -->
+    <section id="readySection" class="card hidden">
+      <div class="user-row">
+        <div>
+          <strong id="userName">Usuário</strong>
+          <div id="userApi" class="muted"></div>
+        </div>
+        <button id="logoutBtn" class="btn ghost small">Sair</button>
+      </div>
+
+      <button id="openRecorderBtn" class="btn primary full">
+        Abrir Estúdio de Gravação
+      </button>
+
+      <div class="shortcuts">
+        <div class="shortcuts-title">Atalhos globais (em qualquer aba)</div>
+        <div class="shortcut-row"><span>Pausar / Retomar</span><kbd>Alt + Shift + P</kbd></div>
+        <div class="shortcut-row"><span>Concluir e Salvar</span><kbd>Alt + Shift + S</kbd></div>
+      </div>
+    </section>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
