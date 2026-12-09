@@ -452,8 +452,24 @@ class R2StorageService
             return rtrim($this->publicUrl, '/') . "/{$cleanPath}";
         }
 
-        // Rota de streaming otimizada da API
-        $streamUrl = url("/api/v1/integrations/media/stream?path=" . urlencode($cleanPath));
+        // Rota de streaming otimizada da API (em jobs/CLI, usa o domínio API do tenant atual em vez do APP_URL)
+        $baseUrl = null;
+        if (app()->runningInConsole() && function_exists('tenant') && tenant()) {
+            try {
+                $domains = tenant()->domains()->pluck('domain')->all();
+                $apiDomain = collect($domains)->first(fn ($d) => str_starts_with($d, 'api-') || str_starts_with($d, 'api.'))
+                    ?? ($domains[0] ?? null);
+                if ($apiDomain) {
+                    $baseUrl = 'https://' . ltrim($apiDomain, '/');
+                }
+            } catch (\Throwable) {
+                // fallback para url()
+            }
+        }
+
+        $streamUrl = $baseUrl
+            ? "{$baseUrl}/api/v1/integrations/media/stream?path=" . urlencode($cleanPath)
+            : url("/api/v1/integrations/media/stream?path=" . urlencode($cleanPath));
 
         // Garante https em produção: URLs http quebram o player (mixed content) nas páginas https
         // e podem ser geradas quando o request chega ao Octane sem o proto original (jobs, proxy, etc.)
