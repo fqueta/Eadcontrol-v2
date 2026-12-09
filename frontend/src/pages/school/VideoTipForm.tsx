@@ -1,14 +1,19 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Save, Loader2, Play, Youtube, Video, Link2, Eye } from 'lucide-react';
+import { ArrowLeft, Save, Loader2, Play, Youtube, Video, Link2, Eye, Film, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
+import { integrationsService } from '@/services/integrationsService';
+import { CustomVideoPlayer } from '@/components/common/CustomVideoPlayer';
+import { ScreenRecorderModal } from '@/components/recorder/ScreenRecorderModal';
+import type { MediaFile } from '@/types/media';
 import {
   videoTipsService,
   extractVideoMeta,
@@ -45,6 +50,42 @@ export default function VideoTipForm({ mode }: Props) {
   const [category, setCategory] = useState('');
   const [preview, setPreview] = useState<{ thumbnail: string | null; embed_url: string; provider: string } | null>(null);
   const [showPlayer, setShowPlayer] = useState(false);
+  const [recorderOpen, setRecorderOpen] = useState(false);
+  const [mediaModalOpen, setMediaModalOpen] = useState(false);
+  const [mediaFiles, setMediaFiles] = useState<MediaFile[]>([]);
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const [mediaSearch, setMediaSearch] = useState('');
+
+  const loadMediaLibrary = useCallback(async (searchTerm = '') => {
+    setMediaLoading(true);
+    try {
+      const res = await integrationsService.listMediaFiles({
+        search: searchTerm.trim() || undefined,
+        per_page: 40,
+      });
+      setMediaFiles(res?.data || []);
+    } catch {
+      toast({ title: 'Erro ao carregar a Mediateca.', variant: 'destructive' });
+    } finally {
+      setMediaLoading(false);
+    }
+  }, [toast]);
+
+  const handleSelectMediaFile = useCallback((file: MediaFile) => {
+    const url = file.effective_stream_url || file.hls_url || file.public_url || '';
+    if (!url) return;
+    setVideoUrl(url);
+    setShowPlayer(true);
+    setPreview({
+      thumbnail: file.thumbnail_url || null,
+      embed_url: url,
+      provider: 'r2',
+    });
+    if (!title.trim() && file.original_name) {
+      setTitle(file.original_name.replace(/\.[^/.]+$/, ''));
+    }
+    setMediaModalOpen(false);
+  }, [title]);
 
   // ── Carregar dados (modo edição) ─────────────────────────────
   const { data: existingPost, isLoading: loadingEdit } = useQuery<VideoTip>({
@@ -152,6 +193,7 @@ export default function VideoTipForm({ mode }: Props) {
   }
 
   return (
+    <>
     <form onSubmit={handleSubmit} className="space-y-6 p-6 w-full">
       {/* ── Header ── */}
       <div className="flex items-center gap-3">
@@ -169,7 +211,7 @@ export default function VideoTipForm({ mode }: Props) {
             {mode === 'create' ? 'Novo Vídeo / Dica' : 'Editar Vídeo'}
           </h1>
           <p className="text-sm text-muted-foreground">
-            Cole a URL do YouTube ou Vimeo — o preview é gerado automaticamente.
+            Cole uma URL do YouTube/Vimeo, escolha da Mediateca ou grave a tela diretamente.
           </p>
         </div>
         <div className="ml-auto">
@@ -199,11 +241,35 @@ export default function VideoTipForm({ mode }: Props) {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setMediaModalOpen(true);
+                    void loadMediaLibrary(mediaSearch);
+                  }}
+                >
+                  <Film className="w-4 h-4 mr-1.5" />
+                  Escolher da Mediateca
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="bg-rose-600 hover:bg-rose-700 text-white"
+                  onClick={() => setRecorderOpen(true)}
+                >
+                  <Video className="w-4 h-4 mr-1.5" />
+                  Gravar Tela
+                </Button>
+              </div>
+
               <div className="space-y-1.5">
-                <Label htmlFor="input-video-url">Link do YouTube ou Vimeo *</Label>
+                <Label htmlFor="input-video-url">Link do Vídeo (YouTube, Vimeo ou Mediateca) *</Label>
                 <Input
                   id="input-video-url"
-                  placeholder="https://youtu.be/... ou https://vimeo.com/..."
+                  placeholder="https://youtu.be/..., https://vimeo.com/... ou selecione da Mediateca"
                   value={videoUrl}
                   onChange={(e) => handleUrlChange(e.target.value)}
                   className="font-mono text-sm"
@@ -242,14 +308,18 @@ export default function VideoTipForm({ mode }: Props) {
                       </span>
                     </div>
                   ) : (
-                    <div className="relative aspect-video">
-                      <iframe
-                        src={preview.embed_url}
-                        title="Preview"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowFullScreen
-                        className="absolute inset-0 w-full h-full"
-                      />
+                    <div className="relative aspect-video bg-black">
+                      {preview.provider === 'youtube' || preview.provider === 'vimeo' ? (
+                        <iframe
+                          src={preview.embed_url}
+                          title="Preview"
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          allowFullScreen
+                          className="absolute inset-0 w-full h-full"
+                        />
+                      ) : (
+                        <CustomVideoPlayer src={videoUrl || preview.embed_url} title={title || 'Preview'} />
+                      )}
                     </div>
                   )}
                   <p className="text-xs text-muted-foreground px-3 py-2">
@@ -376,5 +446,85 @@ export default function VideoTipForm({ mode }: Props) {
         </div>
       </div>
     </form>
+
+    {/* ── Seletor da Mediateca ── */}
+    <Dialog open={mediaModalOpen} onOpenChange={setMediaModalOpen}>
+      <DialogContent className="max-w-3xl max-h-[80vh] flex flex-col">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Film className="w-5 h-5 text-violet-600" />
+            Escolher vídeo da Mediateca
+          </DialogTitle>
+          <DialogDescription>
+            Selecione um vídeo já enviado ou gravado na sua Mediateca.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex gap-2">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              placeholder="Buscar vídeo pelo nome..."
+              value={mediaSearch}
+              onChange={(e) => {
+                setMediaSearch(e.target.value);
+                void loadMediaLibrary(e.target.value);
+              }}
+              className="pl-9"
+            />
+          </div>
+        </div>
+        <div className="flex-1 overflow-y-auto mt-2">
+          {mediaLoading ? (
+            <div className="flex items-center justify-center h-40">
+              <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+            </div>
+          ) : mediaFiles.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-40 text-sm text-muted-foreground gap-2">
+              <Film className="w-8 h-8 opacity-40" />
+              <span>Nenhum vídeo encontrado na Mediateca.</span>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-1">
+              {mediaFiles.map((file) => (
+                <button
+                  key={file.id}
+                  type="button"
+                  onClick={() => handleSelectMediaFile(file)}
+                  className="flex items-center gap-3 p-2.5 rounded-lg border text-left hover:border-violet-500 hover:bg-violet-50/40 dark:hover:bg-violet-950/20 transition-colors"
+                >
+                  <div className="w-20 h-12 rounded bg-slate-900 shrink-0 overflow-hidden flex items-center justify-center">
+                    {file.thumbnail_url ? (
+                      <img src={file.thumbnail_url} alt={file.original_name} className="w-full h-full object-cover" />
+                    ) : (
+                      <Film className="w-5 h-5 text-slate-500" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium truncate">{file.original_name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {file.formatted_size || ''} {file.formatted_duration && file.formatted_duration !== '--:--' ? `• ${file.formatted_duration}` : ''}
+                    </p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+
+    {/* ── Estúdio de Gravação (Estilo Loom) ── */}
+    <ScreenRecorderModal
+      open={recorderOpen}
+      onOpenChange={setRecorderOpen}
+      contextMode="library"
+      defaultTitle={title.trim() || undefined}
+      onCompleted={(mediaFile) => {
+        handleSelectMediaFile(mediaFile);
+        setRecorderOpen(false);
+        toast({ title: 'Gravação concluída e vinculada ao vídeo!' });
+      }}
+    />
+    </>
   );
 }

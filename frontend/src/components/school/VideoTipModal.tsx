@@ -1,5 +1,6 @@
 import { X, ExternalLink, Calendar, Video } from 'lucide-react';
 import { VideoTip } from '@/services/videoTipsService';
+import { CustomVideoPlayer } from '@/components/common/CustomVideoPlayer';
 
 interface VideoTipModalProps {
   tip: VideoTip;
@@ -19,6 +20,14 @@ export default function VideoTipModal({ tip, open, onClose }: VideoTipModalProps
 
   const embedUrl = tip.embed_url ?? (tip.config as any)?.embed_url ?? null;
   const videoUrl = tip.video_url ?? (tip.config as any)?.video_url ?? null;
+  const provider = tip.provider ?? (tip.config as any)?.provider ?? null;
+  const isDirectVideo =
+    provider === 'r2' ||
+    provider === 'direct' ||
+    (!!(videoUrl || embedUrl) &&
+      provider !== 'youtube' &&
+      provider !== 'vimeo' &&
+      !/youtube\.com|youtu\.be|vimeo\.com/i.test(videoUrl || embedUrl || ''));
   const title = tip.title ?? tip.post_title ?? '(sem título)';
   const description = tip.description ?? tip.post_content ?? null;
   const createdAt = tip.created_at
@@ -56,7 +65,9 @@ export default function VideoTipModal({ tip, open, onClose }: VideoTipModalProps
 
         {/* Player */}
         <div className="relative w-full aspect-video bg-black">
-          {embedUrl ? (
+          {isDirectVideo && (videoUrl || embedUrl) ? (
+            <CustomVideoPlayer src={(videoUrl || embedUrl)!} title={title} />
+          ) : embedUrl ? (
             <iframe
               src={embedUrl}
               title={title}

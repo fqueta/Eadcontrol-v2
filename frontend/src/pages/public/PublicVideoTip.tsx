@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { videoTipsService } from '@/services/videoTipsService';
 import InclusiveSiteLayout from '@/components/layout/InclusiveSiteLayout';
+import { CustomVideoPlayer } from '@/components/common/CustomVideoPlayer';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Video, AlertCircle, Play, ChevronLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -26,17 +27,27 @@ export default function PublicVideoTip() {
   });
 
   function renderVideo() {
-    if (!tip?.embed_url) return null;
+    const src = tip?.video_url || tip?.embed_url;
+    if (!src) return null;
+
+    const isDirect =
+      tip?.provider !== 'youtube' &&
+      tip?.provider !== 'vimeo' &&
+      !/youtube\.com|youtu\.be|vimeo\.com/i.test(src);
 
     return (
       <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black shadow-2xl">
-        <iframe
-          src={tip.embed_url}
-          className="absolute inset-0 w-full h-full border-none"
-          allow="autoplay; fullscreen; picture-in-picture"
-          allowFullScreen
-          title={tip.title}
-        />
+        {isDirect ? (
+          <CustomVideoPlayer src={src} title={tip.title} />
+        ) : (
+          <iframe
+            src={tip.embed_url!}
+            className="absolute inset-0 w-full h-full border-none"
+            allow="autoplay; fullscreen; picture-in-picture"
+            allowFullScreen
+            title={tip.title}
+          />
+        )}
       </div>
     );
   }
