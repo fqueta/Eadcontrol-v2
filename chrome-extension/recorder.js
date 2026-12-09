@@ -144,16 +144,31 @@ async function uploadPart(blob, partNumber) {
 
 function enqueueFlush(force = false) {
   if (pendingBytes === 0) return;
-  if (!force && pendingBytes < PART_SIZE_BYTES) return;
 
-  const blob = new Blob(pendingBlobs, { type: mediaRecorder?.mimeType || 'video/webm' });
-  pendingBlobs = [];
-  pendingBytes = 0;
-  const partNum = nextPartNumber++;
+  // Cloudflare R2 exige que todas as partes não-finais tenham exatamente PART_SIZE_BYTES
+  while (pendingBytes >= PART_SIZE_BYTES) {
+    const combined = new Blob(pendingBlobs, { type: mediaRecorder?.mimeType || 'video/webm' });
+    const partBlob = combined.slice(0, PART_SIZE_BYTES, combined.type);
+    const remainder = combined.slice(PART_SIZE_BYTES);
+    pendingBlobs = remainder.size > 0 ? [remainder] : [];
+    pendingBytes = remainder.size;
+    const partNum = nextPartNumber++;
 
-  uploadChain = uploadChain
-    .then(() => uploadPart(blob, partNum))
-    .catch((err) => showError(err.message));
+    uploadChain = uploadChain
+      .then(() => uploadPart(partBlob, partNum))
+      .catch((err) => showError(err.message));
+  }
+
+  if (force && pendingBytes > 0) {
+    const finalBlob = new Blob(pendingBlobs, { type: mediaRecorder?.mimeType || 'video/webm' });
+    pendingBlobs = [];
+    pendingBytes = 0;
+    const partNum = nextPartNumber++;
+
+    uploadChain = uploadChain
+      .then(() => uploadPart(finalBlob, partNum))
+      .catch((err) => showError(err.message));
+  }
 }
 
 function cleanupStreams() {

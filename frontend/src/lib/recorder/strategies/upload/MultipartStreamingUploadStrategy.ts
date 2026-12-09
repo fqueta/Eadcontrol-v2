@@ -174,21 +174,17 @@ export class MultipartStreamingUploadStrategy implements UploadStrategy {
 
     this.buffer.push({ blob, dbId, size: blob.size });
 
-    if (this.bufferedBytes >= this.partSizeBytes) {
-      this.enqueueBufferAsPart();
+    while (this.bufferedBytes >= this.partSizeBytes) {
+      this.enqueueBufferAsPart(false);
     }
 
     this.emitProgress();
   }
 
-  private enqueueBufferAsPart(): void {
+  private enqueueBufferAsPart(isFinal = false): void {
     if (!this.localSession || this.buffer.length === 0) return;
 
     const items = this.buffer.splice(0);
-    const totalSize = this.bufferedBytes;
-    this.bufferedBytes = 0;
-
-    const partNumber = this.localSession.nextPartNumber++;
     const combinedBlob = new Blob(
       items.map((item) => item.blob),
       { type: this.localSession.mimeType }
@@ -197,10 +193,24 @@ export class MultipartStreamingUploadStrategy implements UploadStrategy {
       .map((item) => item.dbId)
       .filter((id): id is number => typeof id === 'number');
 
+    let partBlob: Blob;
+    if (!isFinal && combinedBlob.size > this.partSizeBytes) {
+      // Cloudflare R2 exige que todas as partes não-finais tenham exatamente o mesmo tamanho
+      partBlob = combinedBlob.slice(0, this.partSizeBytes, this.localSession.mimeType);
+      const remainderBlob = combinedBlob.slice(this.partSizeBytes, combinedBlob.size, this.localSession.mimeType);
+      this.buffer.push({ blob: remainderBlob, size: remainderBlob.size });
+      this.bufferedBytes = remainderBlob.size;
+    } else {
+      partBlob = combinedBlob;
+      this.bufferedBytes = 0;
+    }
+
+    const partNumber = this.localSession.nextPartNumber++;
+
     this.queue.push({
       partNumber,
-      blob: combinedBlob,
-      size: totalSize,
+      blob: partBlob,
+      size: partBlob.size,
       dbIds,
       durationSeconds: this.latestDurationSeconds,
     });
@@ -330,9 +340,14 @@ export class MultipartStreamingUploadStrategy implements UploadStrategy {
       this.pumpQueue();
     }
 
+    // Envia partes completas de tamanho exato antes da última parte
+    while (this.bufferedBytes >= this.partSizeBytes) {
+      this.enqueueBufferAsPart(false);
+    }
+
     // Envia restante do buffer como última parte (pode ser menor que 5 MB)
     if (this.buffer.length > 0 && this.bufferedBytes > 0) {
-      this.enqueueBufferAsPart();
+      this.enqueueBufferAsPart(true);
     }
 
     await this.waitForQueueIdle();
