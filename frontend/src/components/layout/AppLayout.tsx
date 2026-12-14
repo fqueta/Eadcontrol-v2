@@ -73,7 +73,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   const pendingCommentsQuery = useQuery({
     queryKey: ["admin-pending-comments"],
     queryFn: async () => {
-      const res: any = await commentsService.adminList("pending", 1, 5);
+      const res: any = await commentsService.adminList("pending", 1, 50);
       if (Array.isArray(res)) {
         return { items: res, total: res.length };
       }
@@ -191,7 +191,14 @@ export function AppLayout({ children }: AppLayoutProps) {
                 </PopoverTrigger>
                 <PopoverContent align="end" className="w-80">
                   <div className="space-y-2">
-                    <div className="text-sm font-medium">Moderação de comentários</div>
+                    <div className="flex items-center justify-between text-sm font-medium">
+                      <span>Moderação de comentários</span>
+                      {Number(pendingCommentsQuery.data?.total || 0) > 0 && (
+                        <span className="text-xs text-muted-foreground">
+                          {Number(pendingCommentsQuery.data?.total || 0)} pendente(s)
+                        </span>
+                      )}
+                    </div>
                     {pendingCommentsQuery.isLoading ? (
                       <div className="flex items-center gap-2 text-sm text-muted-foreground">
                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -200,7 +207,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                     ) : Number(pendingCommentsQuery.data?.total || 0) === 0 ? (
                       <div className="text-sm text-muted-foreground">Sem comentários pendentes.</div>
                     ) : (
-                      <div className="space-y-2">
+                      <div className="space-y-2 max-h-[60vh] overflow-y-auto pr-1">
                         {(pendingCommentsQuery.data?.items || []).map((c: any) => {
                           const targetType = String(c?.commentable_type || c?.target_type || "").toLowerCase();
                           const targetId = String(c?.commentable_id || c?.target_id || "");
