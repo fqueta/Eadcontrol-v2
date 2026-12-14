@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table';
@@ -27,6 +28,7 @@ import commentsService, { CommentStatus } from '@/services/commentsService';
 export default function CommentsModeration() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   // pt-BR: Estado do modal: índice do comentário atual e registro atual.
   // en-US: Modal state: current comment index and record.
   const [detailComment, setDetailComment] = useState<any | null>(null);
@@ -269,6 +271,22 @@ export default function CommentsModeration() {
       return body.includes(q) || author.includes(q);
     });
   }, [commentsQuery.data?.items, search]);
+
+  // Abre automaticamente o modal de detalhes quando acessado via ?comment_id=
+  useEffect(() => {
+    const targetId = searchParams.get('comment_id');
+    if (!targetId) return;
+    const list = Array.isArray(filtered) ? (filtered as any[]) : [];
+    const idx = list.findIndex((c: any) => String(c?.id) === String(targetId));
+    if (idx >= 0) {
+      setDetailComment(list[idx]);
+      setDetailIndex(idx);
+      setExpandedRows((prev) => ({ ...prev, [String(targetId)]: true }));
+      const next = new URLSearchParams(searchParams);
+      next.delete('comment_id');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, filtered, setSearchParams]);
 
   /**
    * getRepliesCount

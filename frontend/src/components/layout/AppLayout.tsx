@@ -213,7 +213,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                           const targetId = String(c?.commentable_id || c?.target_id || "");
                           const isActivity = targetType.includes("activity") || /activity/i.test(String(c?.commentable_type || ""));
                           const viewPath = isActivity && targetId ? `/admin/school/activities/${targetId}/view` : undefined;
-                          const modPath = isActivity && targetId ? `/admin/school/activities/${targetId}/comments` : "/admin/school/comments";
+                          const modPath = c?.id ? `/admin/school/comments?comment_id=${encodeURIComponent(String(c.id))}` : "/admin/school/comments";
                           return (
                             <div key={String(c?.id)} className="rounded-md border p-2 hover:bg-muted">
                               <div className="text-xs text-muted-foreground">
