@@ -11,6 +11,7 @@ import { useToast } from '@/components/ui/use-toast';
 import commentsService from '@/services/commentsService';
 import { MoreHorizontal, Trash2, CheckCircle2, XCircle, Reply } from 'lucide-react';
 import activitiesService from '@/services/activitiesService';
+import { CustomVideoPlayer } from '@/components/common/CustomVideoPlayer';
 
 /**
  * ActivityCommentsModeration
@@ -68,7 +69,11 @@ export default function ActivityCommentsModeration() {
         items.push(...pageItems);
       }
       const aid = String(id ?? '');
-      const filtered = items.filter((c) => String(c?.commentable_type || c?.target_type || '').toLowerCase() === 'activity' && String(c?.commentable_id || c?.target_id || '') === aid);
+      const filtered = items.filter((c) => {
+        const type = String(c?.commentable_type || c?.target_type || '').toLowerCase();
+        const targetId = String(c?.commentable_id || c?.target_id || '');
+        return type.includes('activity') && targetId === aid;
+      });
       return filtered;
     },
     enabled: Boolean(id),
@@ -279,12 +284,37 @@ export default function ActivityCommentsModeration() {
               {(() => {
                 const content = String((activityQuery.data as any)?.content || '').trim();
                 if (!content) return null;
-                const isYouTube = /youtube\.com|youtu\.be/.test(content);
+                const isYouTube = /youtube\.com|youtu\.be/i.test(content);
                 if (isYouTube) {
-                  const src = content.includes('embed') ? content : content.replace('watch?v=', 'embed/');
+                  let src = content;
+                  if (!content.includes('/embed/')) {
+                    const m = content.match(/(?:v=|youtu\.be\/)([a-zA-Z0-9_-]{6,})/);
+                    src = m ? `https://www.youtube.com/embed/${m[1]}` : content.replace('watch?v=', 'embed/');
+                  }
                   return (
                     <div className="aspect-video bg-black rounded overflow-hidden">
                       <iframe src={src} className="w-full h-full" title="Vídeo da atividade" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowFullScreen />
+                    </div>
+                  );
+                }
+                const isVimeo = /vimeo\.com/i.test(content);
+                if (isVimeo) {
+                  let src = content;
+                  if (!content.includes('player.vimeo.com')) {
+                    const m = content.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+                    if (m) src = `https://player.vimeo.com/video/${m[1]}`;
+                  }
+                  return (
+                    <div className="aspect-video bg-black rounded overflow-hidden">
+                      <iframe src={src} className="w-full h-full" title="Vídeo da atividade" allow="autoplay; fullscreen; picture-in-picture" allowFullScreen />
+                    </div>
+                  );
+                }
+                const isDirectVideo = /\.(mp4|webm|m3u8)(\?|$)/i.test(content) || content.includes('/integrations/media/stream');
+                if (isDirectVideo) {
+                  return (
+                    <div className="aspect-video bg-black rounded overflow-hidden">
+                      <CustomVideoPlayer src={content} title={String((activityQuery.data as any)?.title || 'Vídeo da atividade')} />
                     </div>
                   );
                 }
