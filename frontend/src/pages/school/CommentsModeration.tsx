@@ -261,8 +261,13 @@ export default function CommentsModeration() {
    * pt-BR: Aplica filtro de busca local sobre os comentários carregados.
    * en-US: Applies local search filter over loaded comments.
    */
+  const focusedCommentId = searchParams.get('comment_id');
+
   const filtered = useMemo(() => {
-    const rootItems = Array.isArray(commentsQuery.data?.items) ? commentsQuery.data.items : [];
+    let rootItems = Array.isArray(commentsQuery.data?.items) ? commentsQuery.data.items : [];
+    if (focusedCommentId) {
+      rootItems = rootItems.filter((c: any) => String(c?.id) === String(focusedCommentId));
+    }
     const q = search.trim().toLowerCase();
     if (!q) return rootItems;
     return rootItems.filter((c: any) => {
@@ -270,23 +275,13 @@ export default function CommentsModeration() {
       const author = formatAuthor(c).toLowerCase();
       return body.includes(q) || author.includes(q);
     });
-  }, [commentsQuery.data?.items, search]);
+  }, [commentsQuery.data?.items, search, focusedCommentId]);
 
-  // Abre automaticamente o modal de detalhes quando acessado via ?comment_id=
+  // Expande automaticamente o comentário focado quando acessado via ?comment_id=
   useEffect(() => {
-    const targetId = searchParams.get('comment_id');
-    if (!targetId) return;
-    const list = Array.isArray(filtered) ? (filtered as any[]) : [];
-    const idx = list.findIndex((c: any) => String(c?.id) === String(targetId));
-    if (idx >= 0) {
-      setDetailComment(list[idx]);
-      setDetailIndex(idx);
-      setExpandedRows((prev) => ({ ...prev, [String(targetId)]: true }));
-      const next = new URLSearchParams(searchParams);
-      next.delete('comment_id');
-      setSearchParams(next, { replace: true });
-    }
-  }, [searchParams, filtered, setSearchParams]);
+    if (!focusedCommentId) return;
+    setExpandedRows((prev) => (prev[focusedCommentId] ? prev : { ...prev, [focusedCommentId]: true }));
+  }, [focusedCommentId]);
 
   /**
    * getRepliesCount
@@ -911,6 +906,25 @@ export default function CommentsModeration() {
               </div>
             </div>
           </div>
+
+          {focusedCommentId && (
+            <div className="mb-3 flex items-center justify-between rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-900 dark:border-violet-800 dark:bg-violet-950/30 dark:text-violet-200">
+              <span>
+                Mostrando apenas o comentário <strong>#{focusedCommentId}</strong>.
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const next = new URLSearchParams(searchParams);
+                  next.delete('comment_id');
+                  setSearchParams(next, { replace: true });
+                }}
+              >
+                Ver todos os comentários
+              </Button>
+            </div>
+          )}
 
           {commentsQuery.isPending ? (
             <div className="text-sm text-muted-foreground">Carregando comentários...</div>
