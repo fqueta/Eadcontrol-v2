@@ -60,15 +60,15 @@ export default function ActivityCommentsModeration() {
   const allCommentsQuery = useQuery({
     queryKey: ['admin-comments-activity', id],
     queryFn: async () => {
-      const first: any = await commentsService.adminList(undefined, 1, 50);
-      const totalPages = Number(first?.last_page ?? first?.total_pages ?? 1);
+      const aid = String(id ?? '');
+      const first: any = await commentsService.adminList(undefined, 1, 50, undefined, undefined, aid);
+      const totalPages = Math.min(Number(first?.last_page ?? first?.total_pages ?? 1), 10);
       const items: any[] = Array.isArray(first?.data) ? first.data : (Array.isArray(first?.items) ? first.items : []);
       for (let p = 2; p <= totalPages; p++) {
-        const resp: any = await commentsService.adminList(undefined, p, 50);
+        const resp: any = await commentsService.adminList(undefined, p, 50, undefined, undefined, aid);
         const pageItems = Array.isArray(resp?.data) ? resp.data : (Array.isArray(resp?.items) ? resp.items : []);
         items.push(...pageItems);
       }
-      const aid = String(id ?? '');
       const filtered = items.filter((c) => {
         const type = String(c?.commentable_type || c?.target_type || '').toLowerCase();
         const targetId = String(c?.commentable_id || c?.target_id || '');
