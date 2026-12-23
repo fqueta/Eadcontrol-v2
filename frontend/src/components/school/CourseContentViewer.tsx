@@ -2549,6 +2549,8 @@ function htmlEquals(a: string, b: string): boolean {
     return courseProgressPercent >= percentual;
   }, [course?.config?.certificado_requisito, course?.config?.certificado_percentual, courseProgressPercent]);
 
+  const allowManualCompletion = (course?.config?.permitir_conclusao_manual ?? 's') !== 'n';
+
   /**
    * toggleCompleted
    * pt-BR: Alterna conclusão e persiste em localStorage e API. Envia `seconds`
@@ -2559,6 +2561,7 @@ function htmlEquals(a: string, b: string): boolean {
    *        activity-declared duration (duracao + unidade_duracao).
    */
   const toggleCompleted = async (a: any, mi: number, ai: number) => {
+    if (!allowManualCompletion) return;
     const id = a?.id ?? a?.activity_id ?? `${mi}-${ai}`;
     let nowCompleted = false;
     setCompletedIds((prev) => {
@@ -2976,16 +2979,25 @@ function htmlEquals(a: string, b: string): boolean {
                                 </div>
                               </button>
                               
-                              <button
-                                className={`h-10 w-10 shrink-0 flex items-center justify-center rounded-xl transition-all ${isCompleted ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/20' : 'hover:bg-muted bg-muted/30 text-muted-foreground'}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  toggleCompleted(a, mi, ai);
-                                }}
-                                title={isCompleted ? 'Marcar como não concluída' : 'Marcar como concluída'}
-                              >
-                                {isCompleted ? <CircleCheck className="h-5 w-5" /> : <Circle className="h-5 w-5" />}
-                              </button>
+                              {allowManualCompletion ? (
+                                <button
+                                  className={`h-10 w-10 shrink-0 flex items-center justify-center rounded-xl transition-all ${isCompleted ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/20' : 'hover:bg-muted bg-muted/30 text-muted-foreground'}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleCompleted(a, mi, ai);
+                                  }}
+                                  title={isCompleted ? 'Marcar como não concluída' : 'Marcar como concluída'}
+                                >
+                                  {isCompleted ? <CircleCheck className="h-5 w-5" /> : <Circle className="h-5 w-5" />}
+                                </button>
+                              ) : isCompleted ? (
+                                <div
+                                  className="h-10 w-10 shrink-0 flex items-center justify-center rounded-xl bg-emerald-500 text-white shadow-lg shadow-emerald-500/20"
+                                  title="Concluída"
+                                >
+                                  <CircleCheck className="h-5 w-5" />
+                                </div>
+                              ) : null}
                             </div>
                           </li>
                         );
@@ -3142,13 +3154,17 @@ function htmlEquals(a: string, b: string): boolean {
                               {String(nextActivityId ?? '') === sid && (
                                 <span className="text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-700">Próxima</span>
                               )}
-                              <button
-                                className="p-1 rounded hover:bg-muted"
-                                title={isCompleted ? 'Marcar como não concluída' : 'Marcar como concluída'}
-                                onClick={() => toggleCompleted(a, mi, ai)}
-                              >
-                                <Check className={`h-4 w-4 ${isCompleted ? 'text-green-600' : 'text-muted-foreground'}`} />
-                              </button>
+                              {allowManualCompletion ? (
+                                <button
+                                  className="p-1 rounded hover:bg-muted"
+                                  title={isCompleted ? 'Marcar como não concluída' : 'Marcar como concluída'}
+                                  onClick={() => toggleCompleted(a, mi, ai)}
+                                >
+                                  <Check className={`h-4 w-4 ${isCompleted ? 'text-green-600' : 'text-muted-foreground'}`} />
+                                </button>
+                              ) : isCompleted ? (
+                                <Check className="h-4 w-4 text-green-600" />
+                              ) : null}
                             </div>
                           );
                         })()}
@@ -3736,8 +3752,9 @@ function htmlEquals(a: string, b: string): boolean {
 
           <Button
             size="sm"
+            disabled={!allowManualCompletion && currentIndex >= filteredActivities.length - 1}
             className={`h-9 px-3 text-xs font-semibold gap-1 shadow-sm ${
-              completedIds.has(String(getActivityId(currentActivity, currentActivity?._moduleIndex, currentActivity?._activityIndex)))
+              !allowManualCompletion || completedIds.has(String(getActivityId(currentActivity, currentActivity?._moduleIndex, currentActivity?._activityIndex)))
                 ? 'bg-primary text-primary-foreground'
                 : 'bg-emerald-600 hover:bg-emerald-700 text-white'
             }`}
@@ -3745,7 +3762,7 @@ function htmlEquals(a: string, b: string): boolean {
               const a = currentActivity;
               const sid = String(getActivityId(a, a?._moduleIndex, a?._activityIndex));
               const isCompleted = completedIds.has(sid);
-              if (!isCompleted) {
+              if (allowManualCompletion && !isCompleted) {
                 toggleCompleted(a, a?._moduleIndex, a?._activityIndex);
               }
               if (currentIndex < filteredActivities.length - 1) {
@@ -3753,7 +3770,12 @@ function htmlEquals(a: string, b: string): boolean {
               }
             }}
           >
-            {completedIds.has(String(getActivityId(currentActivity, currentActivity?._moduleIndex, currentActivity?._activityIndex))) ? (
+            {!allowManualCompletion ? (
+              <>
+                <span>Próxima</span>
+                <ChevronRight className="h-4 w-4" />
+              </>
+            ) : completedIds.has(String(getActivityId(currentActivity, currentActivity?._moduleIndex, currentActivity?._activityIndex))) ? (
               <>
                 <span>{currentIndex >= filteredActivities.length - 1 ? 'Concluído' : 'Próxima'}</span>
                 <ChevronRight className="h-4 w-4" />

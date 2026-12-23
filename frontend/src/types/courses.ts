@@ -73,6 +73,7 @@ export interface CourseConfig {
   mostrar_botao_certificado?: 's' | 'n';
   certificado_requisito?: 'inicio' | 'percentual';
   certificado_percentual?: number;
+  permitir_conclusao_manual?: 's' | 'n';
 }
 
 /**

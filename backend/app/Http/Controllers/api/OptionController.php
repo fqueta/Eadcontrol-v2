@@ -605,14 +605,15 @@ class OptionController extends Controller
         }
 
         // 2. Buscar o template HTML do frontend (com cache se o driver suportar)
+        $frontendInternalUrl = rtrim(env('FRONTEND_INTERNAL_URL', 'http://frontend'), '/');
         $templateHtml = null;
         try {
-            $templateHtml = cache()->remember('frontend_index_html', 1800, function() {
+            $templateHtml = cache()->remember('frontend_index_html', 1800, function() use ($frontendInternalUrl) {
                 try {
                     $context = stream_context_create([
                         'http' => ['timeout' => 3.0]
                     ]);
-                    return @file_get_contents('http://frontend/index.html', false, $context);
+                    return @file_get_contents($frontendInternalUrl . '/index.html', false, $context);
                 } catch (\Exception $e) {
                     return null;
                 }
@@ -623,7 +624,7 @@ class OptionController extends Controller
                 $context = stream_context_create([
                     'http' => ['timeout' => 3.0]
                 ]);
-                $templateHtml = @file_get_contents('http://frontend/index.html', false, $context);
+                $templateHtml = @file_get_contents($frontendInternalUrl . '/index.html', false, $context);
             } catch (\Exception $ex) {
                 $templateHtml = null;
             }

@@ -28,6 +28,7 @@ class InvitesService extends BaseApiService {
     nome: string;
     id_curso: number;
     id_turma?: number | null;
+    certificate_model_id?: number | null;
     total_convites: number;
     validade?: string;
   }): Promise<any> {
@@ -54,6 +55,7 @@ class InvitesService extends BaseApiService {
     nome?: string;
     id_curso?: number;
     id_turma?: number | null;
+    certificate_model_id?: number | null;
     total_convites?: number;
     validade?: string;
   }): Promise<any> {

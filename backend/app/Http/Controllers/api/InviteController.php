@@ -5,6 +5,7 @@ namespace App\Http\Controllers\api;
 use App\Http\Controllers\Controller;
 use App\Models\Post;
 use App\Models\Curso;
+use App\Models\CertificateModel;
 use App\Services\Qlib;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -60,6 +61,11 @@ class InviteController extends Controller
                 $turmaNome = \App\Models\Turma::where('id', $idTurma)->value('nome');
             }
 
+            $certificateModelId = (int) ($cfg['certificate_model_id'] ?? 0);
+            $certificateModelName = $certificateModelId > 0
+                ? CertificateModel::where('id', $certificateModelId)->value('name')
+                : null;
+
             return [
                 'id' => $p->ID,
                 'nome' => $p->post_title,
@@ -73,6 +79,8 @@ class InviteController extends Controller
                 'id_curso' => $courseId,
                 'id_turma' => $idTurma,
                 'turma_nome' => $turmaNome,
+                'certificate_model_id' => $certificateModelId > 0 ? $certificateModelId : null,
+                'certificate_model_name' => $certificateModelName,
                 'token' => $token,
             ];
         })->toArray();
@@ -99,6 +107,7 @@ class InviteController extends Controller
             'nome' => $request->input('nome'),
             'id_curso' => $request->input('id_curso'),
             'id_turma' => $request->input('id_turma'),
+            'certificate_model_id' => $request->input('certificate_model_id'),
             'total_convites' => $request->input('total_convites'),
             'validade' => $request->input('validade'),
         ];
@@ -106,6 +115,7 @@ class InviteController extends Controller
             'nome' => ['required','string','max:255'],
             'id_curso' => ['required','integer','min:1'],
             'id_turma' => ['nullable','integer','min:0'],
+            'certificate_model_id' => ['nullable','integer','min:0'],
             'total_convites' => ['required','integer','min:1'],
             'validade' => ['nullable','date'],
         ]);
@@ -135,11 +145,19 @@ class InviteController extends Controller
                 ], 422);
             }
         }
+        $certificateModelId = (int) ($payload['certificate_model_id'] ?? 0);
+        if ($certificateModelId > 0 && !CertificateModel::where('id', $certificateModelId)->exists()) {
+            return response()->json([
+                'message' => 'Erro de validação',
+                'errors' => ['certificate_model_id' => ['O modelo de certificado selecionado não existe.']],
+            ], 422);
+        }
         $cfg = [
             'total_convites' => (int) $payload['total_convites'],
             'convites_usados' => 0,
             'validade' => $payload['validade'] ? date('Y-m-d', strtotime((string) $payload['validade'])) : null,
             'id_turma' => $idTurma,
+            'certificate_model_id' => $certificateModelId > 0 ? $certificateModelId : null,
         ];
 
         $invite = new Post();
@@ -171,6 +189,10 @@ class InviteController extends Controller
         if ($idTurma > 0) {
             $turmaNome = \App\Models\Turma::where('id', $idTurma)->value('nome');
         }
+        $certificateModelId = (int) ($invite->config['certificate_model_id'] ?? 0);
+        $certificateModelName = $certificateModelId > 0
+            ? CertificateModel::where('id', $certificateModelId)->value('name')
+            : null;
 
         return response()->json([
             'id' => $invite->ID,
@@ -185,6 +207,8 @@ class InviteController extends Controller
             'id_curso' => $courseId,
             'id_turma' => $idTurma,
             'turma_nome' => $turmaNome,
+            'certificate_model_id' => $certificateModelId > 0 ? $certificateModelId : null,
+            'certificate_model_name' => $certificateModelName,
             'token' => $token,
         ], 201);
     }
@@ -220,6 +244,10 @@ class InviteController extends Controller
         if ($idTurma > 0) {
             $turmaNome = \App\Models\Turma::where('id', $idTurma)->value('nome');
         }
+        $certificateModelId = (int) ($cfg['certificate_model_id'] ?? 0);
+        $certificateModelName = $certificateModelId > 0
+            ? CertificateModel::where('id', $certificateModelId)->value('name')
+            : null;
 
         return response()->json([
             'id' => $p->ID,
@@ -233,6 +261,8 @@ class InviteController extends Controller
             'id_curso' => $courseId,
             'id_turma' => $idTurma,
             'turma_nome' => $turmaNome,
+            'certificate_model_id' => $certificateModelId > 0 ? $certificateModelId : null,
+            'certificate_model_name' => $certificateModelName,
             'token' => $token,
         ], 200);
     }
@@ -253,6 +283,7 @@ class InviteController extends Controller
             'nome' => $request->input('nome'),
             'id_curso' => $request->input('id_curso'),
             'id_turma' => $request->input('id_turma'),
+            'certificate_model_id' => $request->input('certificate_model_id'),
             'total_convites' => $request->input('total_convites'),
             'validade' => $request->input('validade'),
         ];
@@ -260,6 +291,7 @@ class InviteController extends Controller
             'nome' => ['nullable','string','max:255'],
             'id_curso' => ['nullable','integer','min:1'],
             'id_turma' => ['nullable','integer','min:0'],
+            'certificate_model_id' => ['nullable','integer','min:0'],
             'total_convites' => ['nullable','integer','min:1'],
             'validade' => ['nullable','date'],
         ]);
@@ -300,6 +332,18 @@ class InviteController extends Controller
             $cfg['id_turma'] = $idTurma;
             $invite->config = $cfg;
         }
+        if ($request->has('certificate_model_id')) {
+            $certificateModelId = (int) ($payload['certificate_model_id'] ?? 0);
+            if ($certificateModelId > 0 && !CertificateModel::where('id', $certificateModelId)->exists()) {
+                return response()->json([
+                    'message' => 'Erro de validação',
+                    'errors' => ['certificate_model_id' => ['O modelo de certificado selecionado não existe.']],
+                ], 422);
+            }
+            $cfg = (array) ($invite->config ?? []);
+            $cfg['certificate_model_id'] = $certificateModelId > 0 ? $certificateModelId : null;
+            $invite->config = $cfg;
+        }
         if (!is_null($payload['total_convites']) || !is_null($payload['validade'])) {
             $cfg = (array) ($invite->config ?? []);
             if (!is_null($payload['total_convites'])) {
@@ -331,6 +375,10 @@ class InviteController extends Controller
         if ($idTurma > 0) {
             $turmaNome = \App\Models\Turma::where('id', $idTurma)->value('nome');
         }
+        $certificateModelId = (int) ($invite->config['certificate_model_id'] ?? 0);
+        $certificateModelName = $certificateModelId > 0
+            ? CertificateModel::where('id', $certificateModelId)->value('name')
+            : null;
 
         return response()->json([
             'id' => $invite->ID,
@@ -344,6 +392,8 @@ class InviteController extends Controller
             'id_curso' => $courseId,
             'id_turma' => $idTurma,
             'turma_nome' => $turmaNome,
+            'certificate_model_id' => $certificateModelId > 0 ? $certificateModelId : null,
+            'certificate_model_name' => $certificateModelName,
             'token' => $token,
         ], 200);
     }

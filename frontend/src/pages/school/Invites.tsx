@@ -6,13 +6,15 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { invitesService } from '@/services/invitesService';
 import { coursesService } from '@/services/coursesService';
+import { certificatesService } from '@/services/certificatesService';
+import { turmasService } from '@/services/turmasService';
 import { useTurmasList } from '@/hooks/turmas';
 import { Combobox, useComboboxOptions } from '@/components/ui/combobox';
 import { useToast } from '@/hooks/use-toast';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogHeader, AlertDialogTitle, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { MoreHorizontal, Calendar, Users, Link, Copy, Share2, Plus, Search, Trash2, Edit, Ticket } from 'lucide-react';
+import { MoreHorizontal, Calendar, Users, Link, Copy, Share2, Plus, Search, Trash2, Edit, Ticket, Award, Pencil } from 'lucide-react';
 import { formatDateOnly } from '@/lib/utils';
 import { Textarea } from '@/components/ui/textarea';
 import { phoneApplyMask, phoneRemoveMask } from '@/lib/masks/phone-apply-mask';
@@ -36,6 +38,7 @@ export default function InvitesAdminPage() {
   const [nome, setNome] = useState('');
   const [idCurso, setIdCurso] = useState<number>(0);
   const [idTurma, setIdTurma] = useState<string>('');
+  const [certificateModelId, setCertificateModelId] = useState<string>('');
   const [totalConvites, setTotalConvites] = useState<number>(1);
   const [validade, setValidade] = useState<string>('');
   const [courseSearch, setCourseSearch] = useState<string>('');
@@ -53,6 +56,13 @@ export default function InvitesAdminPage() {
   // History state
   const [historyInvite, setHistoryInvite] = useState<any | null>(null);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
+  // Quick create/edit turma state
+  const [isNewTurmaOpen, setIsNewTurmaOpen] = useState<boolean>(false);
+  const [editingTurmaId, setEditingTurmaId] = useState<number | null>(null);
+  const [newTurmaTarget, setNewTurmaTarget] = useState<'create' | 'edit'>('create');
+  const [newTurmaNome, setNewTurmaNome] = useState<string>('');
+  const [newTurmaInicio, setNewTurmaInicio] = useState<string>('');
+  const [newTurmaFim, setNewTurmaFim] = useState<string>('');
 
   /**
    * buildWhatsAppUrl
@@ -159,6 +169,26 @@ export default function InvitesAdminPage() {
   );
 
   /**
+   * certificateModelsQuery
+   * pt-BR: Busca modelos de certificado disponíveis para vincular ao convite.
+   * en-US: Fetches available certificate models to link to the invite.
+   */
+  const certificateModelsQuery = useQuery({
+    queryKey: ['certificates', 'models'],
+    queryFn: async () => certificatesService.getModels(),
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
+  });
+  const certificateModelItems = ((certificateModelsQuery.data as any)?.data || certificateModelsQuery.data || []) as any[];
+  const certificateModelOptions = useComboboxOptions(
+    certificateModelItems.filter((m: any) => m?.ativo !== 'n'),
+    'id',
+    'name',
+    undefined,
+    (m: any) => (m?.turma_nome ? `Turma: ${m.turma_nome}` : 'Modelo Global')
+  );
+
+  /**
    * createMutation
    * pt-BR: Cria novo convite via serviço.
    * en-US: Creates a new invite via service.
@@ -168,6 +198,7 @@ export default function InvitesAdminPage() {
       nome,
       id_curso: idCurso,
       id_turma: idTurma ? Number(idTurma) : null,
+      certificate_model_id: certificateModelId ? Number(certificateModelId) : null,
       total_convites: totalConvites,
       validade: validade || undefined,
     }),
@@ -176,6 +207,7 @@ export default function InvitesAdminPage() {
       setNome('');
       setIdCurso(0);
       setIdTurma('');
+      setCertificateModelId('');
       setTotalConvites(1);
       setValidade('');
       queryClient.invalidateQueries({ queryKey: ['admin', 'invites', 'list'] });
@@ -196,6 +228,7 @@ export default function InvitesAdminPage() {
       nome: editingInvite.nome,
       id_curso: Number(editingInvite.id_curso) || undefined,
       id_turma: editingInvite.id_turma ? Number(editingInvite.id_turma) : null,
+      certificate_model_id: editingInvite.certificate_model_id ? Number(editingInvite.certificate_model_id) : null,
       total_convites: Number(editingInvite.total_convites) || undefined,
       validade: editingInvite.validade || undefined,
     }),
@@ -231,6 +264,74 @@ export default function InvitesAdminPage() {
   });
 
   /**
+   * openEditTurmaModal
+   * pt-BR: Abre o modal rápido de turma preenchido com os dados da turma selecionada.
+   * en-US: Opens the quick class modal populated with the selected class data.
+   */
+  const openEditTurmaModal = (turmaIdValue: number, target: 'create' | 'edit') => {
+    const found = turmaItems.find((t: any) => Number(t.id) === Number(turmaIdValue));
+    setEditingTurmaId(Number(turmaIdValue));
+    setNewTurmaTarget(target);
+    setNewTurmaNome(String(found?.nome || ''));
+    setNewTurmaInicio(found?.inicio ? String(found.inicio).slice(0, 10) : '');
+    setNewTurmaFim(found?.fim ? String(found.fim).slice(0, 10) : '');
+    setIsNewTurmaOpen(true);
+  };
+
+  /**
+   * createTurmaMutation
+   * pt-BR: Cria ou atualiza rapidamente uma turma para o curso selecionado e a mantém vinculada ao convite.
+   * en-US: Quickly creates or updates a class for the selected course and keeps it bound to the invite.
+   */
+  const createTurmaMutation = useMutation({
+    mutationFn: async () => {
+      const targetCourseId = newTurmaTarget === 'edit' ? Number(editingInvite?.id_curso || 0) : idCurso;
+      if (editingTurmaId && editingTurmaId > 0) {
+        return turmasService.updateTurma(editingTurmaId, {
+          nome: newTurmaNome.trim(),
+          id_curso: targetCourseId,
+          inicio: newTurmaInicio || null,
+          fim: newTurmaFim || null,
+          ativo: 's',
+        } as any);
+      }
+      return turmasService.createTurma({
+        nome: newTurmaNome.trim(),
+        id_curso: targetCourseId,
+        inicio: newTurmaInicio || undefined,
+        fim: newTurmaFim || undefined,
+        ativo: 's',
+      } as any);
+    },
+    onSuccess: (saved: any) => {
+      const isEditing = !!(editingTurmaId && editingTurmaId > 0);
+      const createdId = saved?.id ?? saved?.data?.id;
+      toast({
+        title: isEditing ? 'Turma atualizada' : 'Turma criada',
+        description: isEditing ? 'Os dados da turma foram atualizados.' : 'A nova turma foi vinculada ao convite.',
+      });
+      queryClient.invalidateQueries({ queryKey: ['turmas'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'invites', 'list'] });
+      if (!isEditing && createdId) {
+        if (newTurmaTarget === 'edit' && editingInvite) {
+          setEditingInvite({ ...editingInvite, id_turma: Number(createdId) });
+        } else {
+          setIdTurma(String(createdId));
+        }
+      }
+      setIsNewTurmaOpen(false);
+      setEditingTurmaId(null);
+      setNewTurmaNome('');
+      setNewTurmaInicio('');
+      setNewTurmaFim('');
+    },
+    onError: (err: any) => {
+      const msg = String(err?.message || (editingTurmaId ? 'Falha ao atualizar turma' : 'Falha ao criar turma'));
+      toast({ title: 'Erro', description: msg, variant: 'destructive' });
+    },
+  });
+
+  /**
    * handleSubmit
    * pt-BR: Valida campos mínimos e dispara criação.
    * en-US: Validates minimal fields and fires creation.
@@ -258,6 +359,8 @@ export default function InvitesAdminPage() {
       id_curso: i.id_curso,
       id_turma: i.id_turma || 0,
       turma_nome: i.turma_nome || '',
+      certificate_model_id: i.certificate_model_id || 0,
+      certificate_model_name: i.certificate_model_name || '',
     }));
   }, [invitesData]);
 
@@ -329,7 +432,41 @@ export default function InvitesAdminPage() {
               </div>
 
               <div className="md:col-span-4 space-y-2">
-                <Label htmlFor="id_turma">Turma (Opcional)</Label>
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="id_turma">Turma (Opcional)</Label>
+                  <div className="flex items-center gap-2">
+                    {Number(idTurma) > 0 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-6 w-6 text-muted-foreground hover:text-primary"
+                        title="Editar turma selecionada"
+                        onClick={() => openEditTurmaModal(Number(idTurma), 'create')}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                    {idCurso > 0 && (
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="sm"
+                        className="h-auto p-0 text-xs"
+                        onClick={() => {
+                          setEditingTurmaId(null);
+                          setNewTurmaTarget('create');
+                          setNewTurmaNome('');
+                          setNewTurmaInicio('');
+                          setNewTurmaFim('');
+                          setIsNewTurmaOpen(true);
+                        }}
+                      >
+                        + Nova Turma
+                      </Button>
+                    )}
+                  </div>
+                </div>
                  <Combobox
                    options={turmaOptions}
                    value={idTurma}
@@ -358,6 +495,19 @@ export default function InvitesAdminPage() {
                      <Calendar className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                     <Input className="pl-9" id="validade" type="date" value={validade} onChange={(e) => setValidade(e.target.value)} />
                 </div>
+              </div>
+
+              <div className="md:col-span-4 space-y-2">
+                <Label htmlFor="certificate_model_id">Modelo de Certificado (Opcional)</Label>
+                <Combobox
+                  options={certificateModelOptions}
+                  value={certificateModelId}
+                  onValueChange={(v) => setCertificateModelId(v)}
+                  placeholder="Padrão (Turma / Global)"
+                  searchPlaceholder="Buscar modelo de certificado..."
+                  loading={certificateModelsQuery.isLoading}
+                  className="truncate"
+                />
               </div>
 
               <div className="md:col-span-12 flex justify-end">
@@ -402,6 +552,7 @@ export default function InvitesAdminPage() {
                       <TableHead className="text-center">Utilização</TableHead>
                       <TableHead>Validade</TableHead>
                       <TableHead>Turma</TableHead>
+                      <TableHead>Certificado</TableHead>
                       <TableHead className="text-right">Ações</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -464,6 +615,16 @@ export default function InvitesAdminPage() {
                                 <span className="text-muted-foreground text-sm">-</span>
                             )}
                         </TableCell>
+                        <TableCell>
+                            {r.certificate_model_id ? (
+                                <Badge variant="secondary" className="gap-1 font-normal">
+                                    <Award className="h-3 w-3" />
+                                    {r.certificate_model_name || `Modelo #${r.certificate_model_id}`}
+                                </Badge>
+                            ) : (
+                                <span className="text-muted-foreground text-sm">Padrão</span>
+                            )}
+                        </TableCell>
                         <TableCell className="text-right">
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
@@ -501,6 +662,7 @@ export default function InvitesAdminPage() {
                                   nome: r.nome,
                                   id_curso: r.id_curso,
                                   id_turma: r.id_turma || 0,
+                                  certificate_model_id: r.certificate_model_id || 0,
                                   total_convites: r.total,
                                   validade: r.validade || '',
                                 });
@@ -575,7 +737,41 @@ export default function InvitesAdminPage() {
                   />
                 </div>
                 <div className="md:col-span-2 space-y-2">
-                  <Label htmlFor="edit_id_turma">Turma (Opcional)</Label>
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="edit_id_turma">Turma (Opcional)</Label>
+                    <div className="flex items-center gap-2">
+                      {Number(editingInvite.id_turma || 0) > 0 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-6 w-6 text-muted-foreground hover:text-primary"
+                          title="Editar turma selecionada"
+                          onClick={() => openEditTurmaModal(Number(editingInvite.id_turma), 'edit')}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                      {Number(editingInvite.id_curso || 0) > 0 && (
+                        <Button
+                          type="button"
+                          variant="link"
+                          size="sm"
+                          className="h-auto p-0 text-xs"
+                          onClick={() => {
+                            setEditingTurmaId(null);
+                            setNewTurmaTarget('edit');
+                            setNewTurmaNome('');
+                            setNewTurmaInicio('');
+                            setNewTurmaFim('');
+                            setIsNewTurmaOpen(true);
+                          }}
+                        >
+                          + Nova Turma
+                        </Button>
+                      )}
+                    </div>
+                  </div>
                   <Combobox
                     options={turmaOptions}
                     value={editingInvite.id_turma ? String(editingInvite.id_turma) : ''}
@@ -586,6 +782,18 @@ export default function InvitesAdminPage() {
                     searchTerm={turmaSearch}
                     loading={turmasQuery.isLoading}
                     disabled={!editingInvite.id_curso}
+                    className="truncate w-full"
+                  />
+                </div>
+                <div className="md:col-span-2 space-y-2">
+                  <Label htmlFor="edit_certificate_model_id">Modelo de Certificado (Opcional)</Label>
+                  <Combobox
+                    options={certificateModelOptions}
+                    value={editingInvite.certificate_model_id ? String(editingInvite.certificate_model_id) : ''}
+                    onValueChange={(v) => setEditingInvite({ ...editingInvite, certificate_model_id: Number(v || 0) })}
+                    placeholder="Padrão (Turma / Global)"
+                    searchPlaceholder="Buscar modelo de certificado..."
+                    loading={certificateModelsQuery.isLoading}
                     className="truncate w-full"
                   />
                 </div>
@@ -613,6 +821,65 @@ export default function InvitesAdminPage() {
                 </div>
               </form>
             )}
+          </DialogContent>
+        </Dialog>
+
+        {/* Quick Create/Edit Turma Modal */}
+        <Dialog open={isNewTurmaOpen} onOpenChange={(open) => { setIsNewTurmaOpen(open); if (!open) setEditingTurmaId(null); }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{editingTurmaId ? 'Editar Turma' : 'Nova Turma'}</DialogTitle>
+              <DialogDescription>
+                {editingTurmaId
+                  ? 'Atualize os dados da turma selecionada.'
+                  : 'Crie uma turma rápida para o curso selecionado e vincule ao convite.'}
+              </DialogDescription>
+            </DialogHeader>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newTurmaNome.trim()) {
+                  toast({ title: 'Nome obrigatório', description: 'Informe o nome da turma.', variant: 'destructive' });
+                  return;
+                }
+                createTurmaMutation.mutate();
+              }}
+              className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2"
+            >
+              <div className="md:col-span-2 space-y-2">
+                <Label htmlFor="quick_turma_nome">Nome da Turma</Label>
+                <Input
+                  id="quick_turma_nome"
+                  value={newTurmaNome}
+                  onChange={(e) => setNewTurmaNome(e.target.value)}
+                  placeholder="Ex.: Turma 2026 - Manhã"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="quick_turma_inicio">Início (Opcional)</Label>
+                <Input
+                  id="quick_turma_inicio"
+                  type="date"
+                  value={newTurmaInicio}
+                  onChange={(e) => setNewTurmaInicio(e.target.value)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="quick_turma_fim">Fim (Opcional)</Label>
+                <Input
+                  id="quick_turma_fim"
+                  type="date"
+                  value={newTurmaFim}
+                  onChange={(e) => setNewTurmaFim(e.target.value)}
+                />
+              </div>
+              <div className="md:col-span-2 flex justify-end gap-2 pt-2 border-t">
+                <Button type="button" variant="outline" onClick={() => { setIsNewTurmaOpen(false); setEditingTurmaId(null); }}>Cancelar</Button>
+                <Button type="submit" disabled={createTurmaMutation.isPending}>
+                  {createTurmaMutation.isPending ? 'Salvando...' : editingTurmaId ? 'Salvar Turma' : 'Criar Turma'}
+                </Button>
+              </div>
+            </form>
           </DialogContent>
         </Dialog>
 

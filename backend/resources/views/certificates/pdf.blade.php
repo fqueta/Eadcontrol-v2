@@ -26,12 +26,12 @@
         }
         .content {
             position: absolute;
-            top: 0;
-            left: 0;
-            width: 297mm;
-            height: 210mm;
+            top: {{ $marginTop ?? 8 }}mm;
+            left: {{ $marginLeft ?? 8 }}mm;
+            width: {{ max(50, 297 - (float)($marginLeft ?? 8) - (float)($marginRight ?? 8)) }}mm;
+            height: {{ max(50, 210 - (float)($marginTop ?? 8) - (float)($marginBottom ?? 8)) }}mm;
             z-index: 10;
-            padding: {{ $marginTop ?? 8 }}mm {{ $marginRight ?? 8 }}mm {{ $marginBottom ?? 8 }}mm {{ $marginLeft ?? 8 }}mm;
+            padding: 0;
             text-align: center;
         }
         .title {
@@ -46,7 +46,7 @@
             font-size: 18px;
             line-height: 1.4;
             color: #4B5563;
-            padding: 0 60px;
+            padding: 0 10px;
         }
         .qr-section {
             margin-top: 20px;
@@ -140,6 +140,7 @@
         </div>
 
 
+        @if(!empty($footerLeft) || !empty($footerRight) || !empty($signatureLeftUrl) || !empty($signatureRightUrl))
         <table class="footer-table">
             <tr>
                 <td>
@@ -162,6 +163,7 @@
                 </td>
             </tr>
         </table>
+        @endif
     </div>
 </body>
 </html>

@@ -3,10 +3,13 @@
 namespace App\Http\Controllers\api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Activity;
 use App\Models\CertificateBackground;
 use App\Models\CertificateModel;
 use App\Models\Matricula;
 use App\Models\Option;
+use App\Models\Post;
+use App\Models\Turma;
 use App\Services\Qlib;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
@@ -58,20 +61,11 @@ class CertificatesController extends Controller
             $completionDate = $matricula->data_conclusao ? date('d/m/Y', strtotime($matricula->data_conclusao)) : date('d/m/Y');
             $hours = ($matricula->course->carga_horaria ?? $matricula->course->duracao) ?: 'N/A';
 
-            // Busca Datas de Início e Fim (Primeira e Última atividade concluída)
-            $progressData = \Illuminate\Support\Facades\DB::table('activity_progress')
-                ->where('id_matricula', $matriculaId)
-                ->where('completed', 1)
-                ->selectRaw('MIN(updated_at) as first_completed, MAX(updated_at) as last_completed')
-                ->first();
-
-            $startDate = $progressData && $progressData->first_completed 
-                ? date('d/m/Y', strtotime($progressData->first_completed)) 
-                : $completionDate; // fallback
-            
-            $endDate = $progressData && $progressData->last_completed 
-                ? date('d/m/Y', strtotime($progressData->last_completed)) 
-                : $completionDate; // fallback
+            // Resolve Datas de Início (data de início da turma ou 1ª atividade concluída)
+            // e Fim (data em que atingiu a porcentagem mínima definida no curso)
+            $dates = $this->resolveCertificateDates($matricula, $completionDate);
+            $startDate = $dates['startDate'];
+            $endDate = $dates['endDate'];
 
             /**
              * imgToDataUri
@@ -260,16 +254,173 @@ class CertificatesController extends Controller
     }
 
     /**
+     * resolveCertificateDates
+     * pt-BR: Calcula `startDate` (data de início cadastrada na turma, com fallback para
+     *        a primeira atividade concluída) e `endDate` (data exata em que o aluno
+     *        atingiu a porcentagem mínima de consumo definida nas configurações do curso,
+     *        com fallback para a última atividade concluída).
+     * en-US: Computes `startDate` (class start date, falling back to first completed
+     *        activity) and `endDate` (exact date when the student reached the minimum
+     *        course consumption percentage configured on the course, falling back to
+     *        last completed activity).
+     */
+    protected function resolveCertificateDates(Matricula $matricula, string $fallbackFormatted): array
+    {
+        $completedRows = \Illuminate\Support\Facades\DB::table('activity_progress')
+            ->where('id_matricula', $matricula->id)
+            ->where('completed', 1)
+            ->orderBy('updated_at', 'asc')
+            ->get(['activity_id', 'updated_at']);
+
+        $firstCompleted = $completedRows->first()->updated_at ?? null;
+        $lastCompleted = $completedRows->last()->updated_at ?? null;
+
+        // 1. startDate: prioriza data de início cadastrada na turma (turmas.inicio)
+        //    Se a matrícula não tiver id_turma diretamente, busca a turma do convite associado.
+        $startDate = null;
+        $turmaId = (int) ($matricula->id_turma ?? 0);
+        if ($turmaId <= 0) {
+            $tags = $matricula->tag;
+            if (is_string($tags)) {
+                $decoded = json_decode($tags, true);
+                $tags = is_array($decoded) ? $decoded : [];
+            }
+            if (is_array($tags)) {
+                foreach ($tags as $tag) {
+                    if (is_string($tag) && str_starts_with($tag, 'invite-token:')) {
+                        $inviteToken = substr($tag, strlen('invite-token:'));
+                        if ($inviteToken !== '') {
+                            $invite = Post::query()->ofType('convites')->where('token', $inviteToken)->first();
+                            $turmaId = (int) (($invite->config ?? [])['id_turma'] ?? 0);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        if ($turmaId > 0) {
+            $turma = Turma::select('id', 'inicio')->find($turmaId);
+            if ($turma && !empty($turma->inicio)) {
+                $startDate = $turma->inicio->format('d/m/Y');
+            }
+        }
+        if (!$startDate) {
+            $startDate = $firstCompleted
+                ? date('d/m/Y', strtotime((string) $firstCompleted))
+                : $fallbackFormatted;
+        }
+
+        // 2. endDate: data em que o aluno atingiu a porcentagem mínima do curso
+        $endDateRaw = null;
+        $course = $matricula->course;
+        $courseConfig = [];
+        if ($course && !empty($course->config)) {
+            $courseConfig = is_string($course->config)
+                ? (json_decode($course->config, true) ?: [])
+                : (array) $course->config;
+        }
+
+        $requisito = $courseConfig['certificado_requisito'] ?? 'percentual';
+        $minPercent = min(100.0, max(0.0, (float) ($courseConfig['certificado_percentual'] ?? 100)));
+
+        if ($requisito === 'inicio' || $minPercent <= 0) {
+            $endDateRaw = $firstCompleted ?: ($matricula->created_at ? $matricula->created_at->toDateTimeString() : null);
+        } elseif ($course && is_array($course->modulos)) {
+            // Coleta todos os IDs únicos de atividades do curso (mesma regra de checkAndCompleteCourse)
+            $allActivityIds = [];
+            foreach ($course->modulos as $module) {
+                if (!is_array($module)) continue;
+                if (isset($module['atividades']) && is_array($module['atividades'])) {
+                    foreach ($module['atividades'] as $act) {
+                        $aid = $act['activity_id'] ?? ($act['id'] ?? null);
+                        if ($aid && is_numeric($aid)) {
+                            $allActivityIds[] = (int) $aid;
+                        }
+                    }
+                }
+                if (isset($module['aviao']) && is_array($module['aviao'])) {
+                    foreach ($module['aviao'] as $aid) {
+                        if (is_numeric($aid)) {
+                            $allActivityIds[] = (int) $aid;
+                        }
+                    }
+                }
+                if (isset($module['idItem']) && is_numeric($module['idItem'])) {
+                    $children = Activity::where('post_parent', $module['idItem'])->pluck('ID')->all();
+                    foreach ($children as $cid) {
+                        $allActivityIds[] = (int) $cid;
+                    }
+                }
+            }
+            $allActivityIds = array_values(array_unique($allActivityIds));
+            $totalActivities = count($allActivityIds);
+
+            if ($totalActivities > 0) {
+                $allowedSet = array_flip($allActivityIds);
+                $courseCompleted = $completedRows->filter(function ($row) use ($allowedSet) {
+                    return isset($allowedSet[(int) $row->activity_id]);
+                })->values();
+
+                $requiredCount = max(1, (int) ceil(($minPercent / 100.0) * $totalActivities));
+                if ($courseCompleted->count() >= $requiredCount) {
+                    $thresholdRow = $courseCompleted->get($requiredCount - 1);
+                    $endDateRaw = $thresholdRow->updated_at ?? null;
+                }
+            }
+        }
+
+        if (!$endDateRaw) {
+            $endDateRaw = $lastCompleted;
+        }
+
+        $endDate = $endDateRaw
+            ? date('d/m/Y', strtotime((string) $endDateRaw))
+            : $fallbackFormatted;
+
+        return [
+            'startDate' => $startDate,
+            'endDate' => $endDate,
+            'endDateRaw' => $endDateRaw,
+        ];
+    }
+
+    /**
      * resolveTemplateConfig
      * pt-BR: Resolve a configuração do modelo de certificado para uma matrícula.
-     *        Prioridade: modelo vinculado à turma da matrícula > modelo global
-     *        (id_turma NULL) > Option legada (certificateTemplate).
+     *        Prioridade: modelo vinculado ao convite da matrícula > modelo vinculado
+     *        à turma da matrícula > modelo global (id_turma NULL) > Option legada.
      * en-US: Resolves certificate template config for an enrollment.
-     *        Priority: model bound to the enrollment class > global model
-     *        (id_turma NULL) > legacy Option (certificateTemplate).
+     *        Priority: model bound to the enrollment invite > model bound to the
+     *        enrollment class > global model (id_turma NULL) > legacy Option.
      */
     protected function resolveTemplateConfig(Matricula $matricula): array
     {
+        // 1. Verifica se a matrícula veio de um convite com modelo de certificado definido
+        $tags = $matricula->tag;
+        if (is_string($tags)) {
+            $decoded = json_decode($tags, true);
+            $tags = is_array($decoded) ? $decoded : [];
+        }
+        if (is_array($tags)) {
+            foreach ($tags as $tag) {
+                if (is_string($tag) && str_starts_with($tag, 'invite-token:')) {
+                    $inviteToken = substr($tag, strlen('invite-token:'));
+                    if ($inviteToken !== '') {
+                        $invite = Post::query()->ofType('convites')->where('token', $inviteToken)->first();
+                        $certModelId = (int) (($invite->config ?? [])['certificate_model_id'] ?? 0);
+                        if ($certModelId > 0) {
+                            $inviteModel = CertificateModel::where('id', $certModelId)->where('ativo', 's')->first();
+                            if ($inviteModel && !empty($inviteModel->config)) {
+                                return (array) $inviteModel->config;
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+
+        // 2. Modelo vinculado à turma da matrícula
         $turmaId = (int) ($matricula->id_turma ?? 0);
 
         if ($turmaId > 0) {
@@ -580,16 +731,12 @@ class CertificatesController extends Controller
                 return response()->json(['error' => 'Certificado não encontrado.'], 404);
             }
 
-            // Busca Datas de Início e Fim (Primeira e Última atividade concluída)
-            $progressData = \Illuminate\Support\Facades\DB::table('activity_progress')
-                ->where('id_matricula', $enrollmentId)
-                ->where('completed', 1)
-                ->selectRaw('MIN(updated_at) as first_completed, MAX(updated_at) as last_completed')
-                ->first();
+            // Resolve datas considerando turma e atingimento da porcentagem mínima
+            $dates = $this->resolveCertificateDates($matricula, now()->format('d/m/Y'));
 
-            $completionDate = $matricula->data_conclusao 
-                ? $matricula->data_conclusao 
-                : ($progressData->last_completed ?? now()->toDateString());
+            $completionDate = $matricula->data_conclusao
+                ? $matricula->data_conclusao
+                : ($dates['endDateRaw'] ?? now()->toDateString());
 
             $hours = ($matricula->course->carga_horaria ?? $matricula->course->duracao) ?: 'N/A';
             if (is_numeric($hours)) $hours .= ' horas';

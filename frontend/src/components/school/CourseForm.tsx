@@ -688,6 +688,7 @@ export function CourseForm({
         mostrar_botao_certificado: 's',
         certificado_requisito: 'percentual',
         certificado_percentual: 100,
+        permitir_conclusao_manual: 's',
       },
       inscricao: '0,00',
       valor: '0,00',
@@ -870,6 +871,7 @@ export function CourseForm({
         mostrar_botao_certificado: c.config?.mostrar_botao_certificado ?? 's',
         certificado_requisito: c.config?.certificado_requisito ?? 'percentual',
         certificado_percentual: Number(c.config?.certificado_percentual ?? 100),
+        permitir_conclusao_manual: c.config?.permitir_conclusao_manual ?? 's',
       },
       aeronaves: c.aeronaves ?? [],
       modulos: (c.modulos ?? []).map((m: any) => ({
@@ -3258,6 +3260,19 @@ export function CourseForm({
                     <Select value={form.watch('config.mostrar_botao_certificado') ?? 's'} onValueChange={(v) => form.setValue('config.mostrar_botao_certificado', v as any)}>
                       <SelectTrigger className="rounded-xl border-slate-200"><SelectValue placeholder="Selecione" /></SelectTrigger>
                       <SelectContent className="rounded-xl"><SelectItem value="s">Mostrar</SelectItem><SelectItem value="n">Ocultar</SelectItem></SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="font-bold">Conclusão Manual de Atividade</Label>
+                    <Select
+                      value={form.watch('config.permitir_conclusao_manual') ?? 's'}
+                      onValueChange={(v) => form.setValue('config.permitir_conclusao_manual', v as any)}
+                    >
+                      <SelectTrigger className="rounded-xl border-slate-200"><SelectValue placeholder="Selecione" /></SelectTrigger>
+                      <SelectContent className="rounded-xl">
+                        <SelectItem value="s">Mostrar (Permitir marcar manualmente)</SelectItem>
+                        <SelectItem value="n">Ocultar (Somente conclusão automática)</SelectItem>
+                      </SelectContent>
                     </Select>
                   </div>
                   <div className="space-y-2">
