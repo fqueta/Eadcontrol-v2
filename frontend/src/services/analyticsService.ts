@@ -9,7 +9,39 @@ export interface AnalyticsDashboardStats {
   overview: {
     total_views: number;
     active_users: number;
+    unique_visitors: number;
+    unique_sessions: number;
+    returning_visitors: number;
+    new_visitors: number;
+    pages_per_session: number;
+    engaged_sessions: number;
+    engagement_rate: number;
+    avg_time_on_page_sec: number;
   };
+  traffic_split: {
+    humans: number;
+    bots: number;
+    bot_percent: number;
+  };
+  devices: {
+    mobile: number;
+    desktop: number;
+    tablet: number;
+  };
+  channels: Array<{
+    channel: string;
+    total: number;
+  }>;
+  utm_campaigns: Array<{
+    utm_source: string;
+    utm_medium: string;
+    utm_campaign: string;
+    total: number;
+  }>;
+  top_pages: Array<{
+    page_path: string;
+    total: number;
+  }>;
   top_courses: Array<{
     id: number;
     title: string;
@@ -30,6 +62,7 @@ export interface AnalyticsDashboardStats {
     name: string;
     email: string | null;
     last_access: string;
+    access_count?: number;
   }>;
 }
 
@@ -68,7 +101,7 @@ class AnalyticsService {
       const bodyText = JSON.stringify(errorBody || {}).toLowerCase();
       const inactiveRegex = /(usuario\s*inativo|usuário\s*inativo|inactive\s*user|user\s*inactive|inactive|inativo)/i;
       const isInactive = inactiveRegex.test(lowerMsg) || inactiveRegex.test(bodyText);
-      
+
       if (isInactive) {
         emitInactiveUser();
       }
@@ -92,9 +125,10 @@ class AnalyticsService {
   /**
    * Obtém estatísticas do dashboard de analytics
    * @param days Número de dias retroativos (padrão 30)
+   * @param includeBots Incluir tráfego identificado como bot (padrão false)
    */
-  async getDashboardStats(days: number = 30): Promise<AnalyticsDashboardStats> {
-    const url = `${API_BASE_URL}/tracking/dashboard?days=${days}`;
+  async getDashboardStats(days: number = 30, includeBots: boolean = false): Promise<AnalyticsDashboardStats> {
+    const url = `${API_BASE_URL}/tracking/dashboard?days=${days}&include_bots=${includeBots ? 1 : 0}`;
     return this.request<AnalyticsDashboardStats>(url, { method: 'GET' });
   }
 }

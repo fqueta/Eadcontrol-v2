@@ -3,75 +3,104 @@
 namespace App\Http\Controllers\api;
 
 use App\Http\Controllers\Controller;
-use App\Models\TrackingEvent;
-use App\Models\DashboardMetric;
-use Illuminate\Http\Request;
-use Illuminate\Http\JsonResponse;
-use Carbon\Carbon;
-use App\Models\Curso;
 use App\Models\Activity;
+use App\Models\Curso;
+use App\Models\DashboardMetric;
+use App\Models\TrackingEvent;
+use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class TrackingEventController extends Controller
 {
     /**
+     * Padrões de User-Agent de bots, crawlers e ferramentas de auditoria (Lighthouse/PageSpeed).
+     */
+    private const BOT_UA_KEYWORDS = [
+        'bot',
+        'crawl',
+        'spider',
+        'slurp',
+        'lighthouse',
+        'pagespeed',
+        'headlesschrome',
+        'nexus 5x build/mmb29p',
+        'moto g power (2022)',
+        'facebookexternalhit',
+        'whatsapp',
+        'telegrambot',
+        'twitterbot',
+        'linkedinbot',
+        'discordbot',
+        'bingpreview',
+        'googleother',
+        'google-inspectiontool',
+        'curl/',
+        'wget/',
+        'python-requests',
+        'go-http-client',
+        'axios/',
+    ];
+
+    /**
      * Retorna uma lista paginada de eventos de tracking
-     *
-     * @param Request $request
-     * @return JsonResponse
      */
     public function index(Request $request): JsonResponse
     {
-        // Inicializar query builder
         $query = TrackingEvent::query();
 
-        // Aplicar filtro por event_type se fornecido
         if ($request->filled('event_type')) {
             $eventType = $request->input('event_type');
-
-            // Validar se o event_type é válido
-            if (in_array($eventType, ['view', 'whatsapp_contact'])) {
+            if (in_array($eventType, ['view', 'whatsapp_contact', 'engagement', 'conversion'], true)) {
                 $query->byEventType($eventType);
             }
         }
-        // Aplicar filtro por user_id se fornecido
+
         if ($request->filled('user_id')) {
             $query->where('user_id', $request->input('user_id'));
         }
 
-        // Aplicar filtro por resource_type se fornecido
         if ($request->filled('resource_type')) {
             $query->where('resource_type', 'like', '%' . $request->input('resource_type'));
         }
 
-        // Ordenar por created_at em ordem decrescente
         $query->latest();
 
-        // Aplicar paginação (15 registros por página por padrão)
-        $perPage = $request->input('per_page', 15);
+        $perPage = max(1, min((int) $request->input('per_page', 15), 100));
         $trackingEvents = $query->with('resource')->paginate($perPage);
 
-        // Formatar os dados conforme especificado
         $formattedData = $trackingEvents->map(function ($event) {
             return [
                 'id' => $event->id,
                 'event_type' => $event->event_type,
+                'event_name' => $event->event_name,
                 'phone' => $event->phone,
                 'url' => $event->url,
+                'page_path' => $event->page_path,
+                'page_title' => $event->page_title,
+                'referrer' => $event->referrer,
+                'visitor_id' => $event->visitor_id,
+                'session_id' => $event->session_id,
+                'utm_source' => $event->utm_source,
+                'utm_medium' => $event->utm_medium,
+                'utm_campaign' => $event->utm_campaign,
+                'device_type' => $event->device_type,
+                'is_bot' => (bool) $event->is_bot,
                 'ip_address' => $event->ip_address,
                 'user_id' => $event->user_id,
                 'resource_type' => $event->resource_type,
                 'resource_id' => $event->resource_id,
                 'metadata' => $event->metadata,
-                'created_at' => $event->created_at->format('Y-m-d H:i:s'),
+                'created_at' => optional($event->created_at)->format('Y-m-d H:i:s'),
                 'resource' => $event->resource ? [
                     'id' => $event->resource->getKey(),
-                    'title' => $event->resource->titulo ?? $event->resource->nome ?? $event->resource->post_title ?? 'Recurso #' . $event->resource->getKey()
-                ] : null
+                    'title' => $event->resource->titulo ?? $event->resource->nome ?? $event->resource->post_title ?? 'Recurso #' . $event->resource->getKey(),
+                ] : null,
             ];
         });
 
-        // Retornar resposta JSON no formato especificado
         return response()->json([
             'data' => $formattedData,
             'meta' => [
@@ -81,22 +110,30 @@ class TrackingEventController extends Controller
                 'last_page' => $trackingEvents->lastPage(),
                 'from' => $trackingEvents->firstItem(),
                 'to' => $trackingEvents->lastItem(),
-            ]
+            ],
         ]);
     }
 
     /**
-     * Armazena um novo evento de tracking
-     *
-     * @param Request $request
-     * @return JsonResponse
+     * Armazena um novo evento de tracking (inclui marcação automática de dispositivo e bot).
      */
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'event_type' => 'required|in:view,whatsapp_contact',
+            'event_type' => 'required|in:view,whatsapp_contact,engagement,conversion',
+            'event_name' => 'nullable|string|max:80',
             'phone' => 'nullable|string|max:20',
             'url' => 'nullable|string|max:500',
+            'page_path' => 'nullable|string|max:500',
+            'page_title' => 'nullable|string|max:255',
+            'referrer' => 'nullable|string|max:500',
+            'visitor_id' => 'nullable|string|max:100',
+            'session_id' => 'nullable|string|max:100',
+            'utm_source' => 'nullable|string|max:255',
+            'utm_medium' => 'nullable|string|max:255',
+            'utm_campaign' => 'nullable|string|max:255',
+            'utm_term' => 'nullable|string|max:255',
+            'utm_content' => 'nullable|string|max:255',
             'ip_address' => 'nullable|ip',
             'user_id' => 'nullable|string',
             'resource_type' => 'nullable|string',
@@ -104,32 +141,52 @@ class TrackingEventController extends Controller
             'metadata' => 'nullable|array',
         ]);
 
-        $validated['ip_address'] = $request->header('X-Real-IP') ?: ($request->header('X-Forwarded-For') ? explode(',', $request->header('X-Forwarded-For'))[0] : $request->ip());
+        $userAgent = Str::limit((string) $request->userAgent(), 1000, '');
+        $forwardedFor = $request->header('X-Forwarded-For');
+        $ipAddress = $request->header('X-Real-IP')
+            ?: ($forwardedFor ? trim(explode(',', $forwardedFor)[0]) : $request->ip());
+
+        $validated['ip_address'] = $ipAddress;
+        $validated['user_agent'] = $userAgent !== '' ? $userAgent : null;
+        $validated['device_type'] = $this->classifyDevice($userAgent);
+        $validated['is_bot'] = $this->isBotUserAgent($userAgent);
+        $validated['page_path'] = $validated['page_path'] ?? $this->extractPathFromUrl($validated['url'] ?? null);
+        $validated['referrer'] = $validated['referrer'] ?? $request->headers->get('referer');
+        $validated['event_name'] = $validated['event_name'] ?? ($validated['event_type'] === 'view' ? 'page_view' : $validated['event_type']);
+        $validated['user_id'] = $validated['user_id'] ?? ($request->user() ? (string) $request->user()->id : null);
+
+        if (!empty($validated['referrer'])) {
+            $validated['referrer'] = Str::limit((string) $validated['referrer'], 500, '');
+        }
+        if (!empty($validated['page_path'])) {
+            $validated['page_path'] = Str::limit((string) $validated['page_path'], 500, '');
+        }
+        if (!empty($validated['page_title'])) {
+            $validated['page_title'] = Str::limit((string) $validated['page_title'], 255, '');
+        }
+        if (!empty($validated['url'])) {
+            $validated['url'] = Str::limit((string) $validated['url'], 500, '');
+        }
+
         $trackingEvent = TrackingEvent::create($validated);
 
         return response()->json([
             'message' => 'Evento de tracking criado com sucesso',
-            'data' => $trackingEvent
+            'data' => $trackingEvent,
         ], 201);
     }
 
     /**
-     * Registra um contato do WhatsApp automaticamente
-     * Recebe apenas o telefone e define event_type como 'whatsapp_contact'
-     * Verifica se o telefone já foi registrado para evitar duplicatas
-     *
-     * @param Request $request
-     * @return JsonResponse
+     * Registra um contato do WhatsApp automaticamente.
      */
     public function whatsappContact(Request $request): JsonResponse
     {
-        // dd($request->all());
         $validated = $request->validate([
             'phone' => 'required|string|max:20',
             'url' => 'nullable|string|max:500',
         ]);
         $campaignId = 'whatsapp_contact';
-        // Verificar se já existe um registro com este telefone
+
         $existingContact = TrackingEvent::where('event_type', $campaignId)
             ->where('phone', $validated['phone'])
             ->first();
@@ -144,26 +201,26 @@ class TrackingEventController extends Controller
                     'phone' => $existingContact->phone,
                     'url' => $existingContact->url,
                     'ip_address' => $existingContact->ip_address,
-                    'created_at' => $existingContact->created_at->format('Y-m-d H:i:s'),
-                ]
-            ], 409); // 409 Conflict
+                    'created_at' => optional($existingContact->created_at)->format('Y-m-d H:i:s'),
+                ],
+            ], 409);
         }
 
-        // Automaticamente definir event_type como 'whatsapp_contact'
-        $trackingData = [
+        $userAgent = Str::limit((string) $request->userAgent(), 1000, '');
+        $trackingEvent = TrackingEvent::create([
             'event_type' => 'whatsapp_contact',
+            'event_name' => 'whatsapp_contact',
             'phone' => $validated['phone'],
             'url' => $validated['url'] ?? null,
-            'ip_address' => $request->ip(), // Capturar IP automaticamente
-        ];
+            'page_path' => $this->extractPathFromUrl($validated['url'] ?? null),
+            'referrer' => Str::limit((string) $request->headers->get('referer'), 500, '') ?: null,
+            'ip_address' => $request->ip(),
+            'user_agent' => $userAgent !== '' ? $userAgent : null,
+            'device_type' => $this->classifyDevice($userAgent),
+            'is_bot' => $this->isBotUserAgent($userAgent),
+        ]);
 
-        $trackingEvent = TrackingEvent::create($trackingData);
-
-        // Incrementar contador bot_conversations na tabela dashboard_metrics
         $today = Carbon::today()->format('Y-m-d');
-
-
-        // Buscar ou criar registro de métrica para hoje
         $dashboardMetric = DashboardMetric::firstOrCreate(
             [
                 'period' => $today,
@@ -181,8 +238,6 @@ class TrackingEventController extends Controller
                 'token' => null,
             ]
         );
-
-        // Incrementar o contador de bot_conversations
         $dashboardMetric->increment('bot_conversations');
 
         return response()->json([
@@ -194,67 +249,211 @@ class TrackingEventController extends Controller
                 'phone' => $trackingEvent->phone,
                 'url' => $trackingEvent->url,
                 'ip_address' => $trackingEvent->ip_address,
-                'created_at' => $trackingEvent->created_at->format('Y-m-d H:i:s'),
+                'created_at' => optional($trackingEvent->created_at)->format('Y-m-d H:i:s'),
             ],
             'metrics' => [
                 'bot_conversations_count' => $dashboardMetric->bot_conversations,
                 'period' => $dashboardMetric->period,
                 'campaign_id' => $dashboardMetric->campaign_id,
-            ]
+            ],
         ], 201);
     }
 
     /**
-     * Retorna estatísticas para o dashboard de analytics
-     *
-     * @param Request $request
-     * @return JsonResponse
+     * Retorna estatísticas completas para o dashboard de analytics e telemetria.
      */
     public function dashboardStats(Request $request): JsonResponse
     {
-        // Período de análise (padrão: últimos 30 dias)
-        $days = $request->input('days', 30);
-        $startDate = Carbon::now()->subDays($days);
+        $days = max(1, min((int) $request->input('days', 30), 365));
+        $includeBots = filter_var($request->input('include_bots', false), FILTER_VALIDATE_BOOLEAN);
+        $tz = 'America/Sao_Paulo';
+        $startLocal = Carbon::now($tz)->subDays($days - 1)->startOfDay();
+        $endLocal = Carbon::now($tz)->endOfDay();
+        $startDate = $startLocal->copy()->setTimezone('UTC');
+        $endDate = $endLocal->copy()->setTimezone('UTC');
 
-        // 1. Visão Geral
-        $totalViews = TrackingEvent::where('event_type', 'view')
-            ->where('created_at', '>=', $startDate)
-            ->count();
+        $periodEvents = TrackingEvent::query()->where('created_at', '>=', $startDate);
 
-        $activeUsers = TrackingEvent::where('event_type', 'view')
-            ->where('created_at', '>=', $startDate)
+        // Escopo de pageviews compatível com registros legados (event_name NULL) e novos (page_view)
+        $pageViewsScope = function ($q) {
+            return $q->where('event_type', 'view')
+                ->where(function ($sub) {
+                    $sub->whereNull('event_name')->orWhere('event_name', 'page_view');
+                });
+        };
+
+        // 1. Divisão Humanos vs Bots
+        $totalPeriodViews = $pageViewsScope(clone $periodEvents)->count();
+        $humanViews = $this->applyNonBotFilter($pageViewsScope(clone $periodEvents))->count();
+        $botViews = max(0, $totalPeriodViews - $humanViews);
+        $botPercent = $totalPeriodViews > 0 ? round(($botViews / $totalPeriodViews) * 100, 1) : 0.0;
+
+        // Base filtrada conforme toggle include_bots
+        $baseQuery = clone $periodEvents;
+        if (!$includeBots) {
+            $this->applyNonBotFilter($baseQuery);
+        }
+        $viewsQuery = $pageViewsScope(clone $baseQuery);
+
+        // 2. KPIs gerais e engajamento (com fallback seguro para registros legados sem visitor_id/session_id)
+        $totalViews = (clone $viewsQuery)->count();
+        $activeUsers = (clone $viewsQuery)
             ->whereNotNull('user_id')
+            ->where('user_id', '!=', '')
             ->distinct('user_id')
             ->count('user_id');
 
-        // 2. Cursos mais acessados
-        // Considerando resource_type = 'App\Models\Curso' ou 'course' (dependendo de como o frontend enviar)
-        // O ideal é padronizar. Vamos assumir App\Models\Curso se for polymorphic padrão.
-        $topCourses = TrackingEvent::where('event_type', 'view')
-            ->where('resource_type', 'like', '%Curso') // Pega App\Models\Curso
-            ->where('created_at', '>=', $startDate)
+        $visitorExpr = "COALESCE(NULLIF(visitor_id, ''), NULLIF(user_id, ''), NULLIF(ip_address, ''))";
+        $sessionExpr = "COALESCE(NULLIF(session_id, ''), CONCAT(COALESCE(NULLIF(user_id, ''), NULLIF(ip_address, ''), 'anon'), '-', DATE(created_at)))";
+
+        $uniqueVisitors = (int) ((clone $viewsQuery)
+            ->selectRaw("COUNT(DISTINCT {$visitorExpr}) as cnt")
+            ->value('cnt') ?? 0);
+
+        $uniqueSessions = (int) ((clone $viewsQuery)
+            ->selectRaw("COUNT(DISTINCT {$sessionExpr}) as cnt")
+            ->value('cnt') ?? 0);
+
+        $pagesPerSession = $uniqueSessions > 0 ? round($totalViews / $uniqueSessions, 2) : 0.0;
+
+        $returningRow = (clone $viewsQuery)
+            ->selectRaw("{$visitorExpr} as v_key")
+            ->whereRaw("{$visitorExpr} IS NOT NULL")
+            ->groupBy('v_key')
+            ->havingRaw("COUNT(DISTINCT {$sessionExpr}) > 1")
+            ->toBase()
+            ->get()
+            ->count();
+        $returningVisitors = (int) $returningRow;
+        $newVisitors = max(0, $uniqueVisitors - $returningVisitors);
+
+        $engagedSessions = (clone $baseQuery)
+            ->selectRaw("{$sessionExpr} as s_key")
+            ->groupBy('s_key')
+            ->havingRaw("SUM(CASE WHEN event_type = 'view' THEN 1 ELSE 0 END) >= 2 OR SUM(CASE WHEN event_name IN ('user_engagement', 'page_engagement') THEN 1 ELSE 0 END) >= 1")
+            ->toBase()
+            ->get()
+            ->count();
+        $engagementRate = $uniqueSessions > 0 ? round(($engagedSessions / $uniqueSessions) * 100, 1) : 0.0;
+
+        $durationRow = (clone $baseQuery)
+            ->whereIn('event_name', ['page_engagement', 'user_engagement'])
+            ->whereNotNull('metadata')
+            ->selectRaw("AVG(CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.duration_sec')) AS UNSIGNED)) as avg_sec")
+            ->first();
+        $avgTimeOnPageSec = (int) round((float) ($durationRow->avg_sec ?? 0));
+
+        // 3. Dispositivos (somente eventos que possuem device_type ou user_agent)
+        $devices = ['mobile' => 0, 'desktop' => 0, 'tablet' => 0];
+        $deviceRows = (clone $viewsQuery)
+            ->where(function ($q) {
+                $q->where(function ($s) {
+                    $s->whereNotNull('device_type')->where('device_type', '!=', '');
+                })->orWhere(function ($s) {
+                    $s->whereNotNull('user_agent')->where('user_agent', '!=', '');
+                });
+            })
+            ->select('device_type', 'user_agent', DB::raw('COUNT(*) as total'))
+            ->groupBy('device_type', 'user_agent')
+            ->get();
+
+        foreach ($deviceRows as $row) {
+            $type = $this->classifyDevice($row->user_agent, $row->device_type);
+            if (!isset($devices[$type])) {
+                $type = 'desktop';
+            }
+            $devices[$type] += (int) $row->total;
+        }
+
+        // 4. Canais de aquisição (agrupados)
+        $host = $request->getHost();
+        $rootDomain = preg_replace('/^(www\.|api-app\.|api-|app\.|staging\.|cursos\.)/i', '', $host);
+
+        $channelTotals = [];
+        $channelRows = (clone $viewsQuery)
+            ->select('referrer', 'utm_source', DB::raw('COUNT(*) as total'))
+            ->groupBy('referrer', 'utm_source')
+            ->get();
+
+        foreach ($channelRows as $row) {
+            $channel = $this->classifyChannel($row->referrer, $row->utm_source, $rootDomain);
+            $channelTotals[$channel] = ($channelTotals[$channel] ?? 0) + (int) $row->total;
+        }
+        arsort($channelTotals);
+        $channels = collect(array_slice($channelTotals, 0, 8, true))
+            ->map(fn ($total, $channel) => [
+                'channel' => (string) $channel,
+                'total' => (int) $total,
+            ])
+            ->values();
+
+        // 5. Campanhas UTM
+        $utmCampaigns = (clone $baseQuery)
+            ->where(function ($q) {
+                $q->where(function ($sub) {
+                    $sub->whereNotNull('utm_source')->where('utm_source', '!=', '');
+                })->orWhere(function ($sub) {
+                    $sub->whereNotNull('utm_campaign')->where('utm_campaign', '!=', '');
+                });
+            })
+            ->select('utm_source', 'utm_medium', 'utm_campaign', DB::raw('COUNT(*) as total'))
+            ->groupBy('utm_source', 'utm_medium', 'utm_campaign')
+            ->orderByDesc('total')
+            ->limit(8)
+            ->get()
+            ->map(fn ($row) => [
+                'utm_source' => $row->utm_source ?: '(direto)',
+                'utm_medium' => $row->utm_medium ?: '-',
+                'utm_campaign' => $row->utm_campaign ?: '(sem campanha)',
+                'total' => (int) $row->total,
+            ])
+            ->values();
+
+        // 6. Páginas mais visitadas (compatível com page_path novo e url legada)
+        $pathTotals = [];
+        $pathRows = (clone $viewsQuery)
+            ->selectRaw("COALESCE(NULLIF(page_path, ''), url) as raw_path, COUNT(*) as total")
+            ->whereRaw("COALESCE(NULLIF(page_path, ''), url) IS NOT NULL")
+            ->groupBy('raw_path')
+            ->orderByDesc('total')
+            ->limit(40)
+            ->toBase()
+            ->get();
+
+        foreach ($pathRows as $row) {
+            $normalized = $this->extractPathFromUrl((string) $row->raw_path) ?: (string) $row->raw_path;
+            $normalized = strtok($normalized, '?') ?: '/';
+            $pathTotals[$normalized] = ($pathTotals[$normalized] ?? 0) + (int) $row->total;
+        }
+        arsort($pathTotals);
+        $topPages = collect(array_slice($pathTotals, 0, 10, true))
+            ->map(fn ($total, $path) => [
+                'page_path' => (string) $path,
+                'total' => (int) $total,
+            ])
+            ->values();
+
+        // 7. Cursos mais acessados
+        $topCourses = (clone $viewsQuery)
+            ->where('resource_type', 'like', '%Curso')
             ->select('resource_id', DB::raw('count(*) as total'))
             ->groupBy('resource_id')
             ->orderByDesc('total')
             ->limit(5)
-            ->with('resource:id,nome,titulo') // Eager load básico se possível, mas morph pode ser chato.
-            // Alternativa: fazer join ou buscar nomes depois.
-            // Como é morph, o with('resource') funciona se o mapeamento estiver certo.
             ->get()
             ->map(function ($item) {
-                // Tenta carregar o recurso se o eager load falhar ou precisar de tratamento
                 $course = Curso::find($item->resource_id);
                 return [
                     'id' => $item->resource_id,
                     'title' => $course ? ($course->titulo ?? $course->nome) : 'Curso #' . $item->resource_id,
-                    'views' => $item->total
+                    'views' => (int) $item->total,
                 ];
-            });
+            })
+            ->values();
 
-        // 3. Atividades mais vistas
-        $topActivities = TrackingEvent::where('event_type', 'view')
+        // 8. Atividades mais vistas
+        $topActivities = (clone $viewsQuery)
             ->where('resource_type', 'like', '%Activity')
-            ->where('created_at', '>=', $startDate)
             ->select('resource_id', DB::raw('count(*) as total'))
             ->groupBy('resource_id')
             ->orderByDesc('total')
@@ -266,46 +465,211 @@ class TrackingEventController extends Controller
                     'id' => $item->resource_id,
                     'title' => $activity ? ($activity->post_title ?? 'Atividade Sem Título') : 'Atividade #' . $item->resource_id,
                     'type' => $activity ? ($activity->post_mime_type ?? data_get($activity->config, 'type_activities', 'unknown')) : 'unknown',
-                    'views' => $item->total
+                    'views' => (int) $item->total,
                 ];
-            });
+            })
+            ->values();
 
-        // 4. Gráfico de visualizações por dia
-        $viewsByDay = TrackingEvent::where('event_type', 'view')
-            ->where('created_at', '>=', $startDate)
-            ->select(DB::raw('DATE(created_at) as date'), DB::raw('count(*) as count'))
-            ->groupBy('date')
+        // 9. Gráfico de visualizações por dia no fuso America/Sao_Paulo (preenchendo todos os dias com 0)
+        $rawChart = (clone $viewsQuery)
+            ->select(DB::raw('DATE(DATE_SUB(created_at, INTERVAL 3 HOUR)) as date'), DB::raw('count(*) as count'))
+            ->groupBy(DB::raw('DATE(DATE_SUB(created_at, INTERVAL 3 HOUR))'))
             ->orderBy('date')
-            ->get();
+            ->pluck('count', 'date');
 
-        // 5. Últimos acessos dos usuários
-        $usersAccess = TrackingEvent::select('user_id', DB::raw('MAX(created_at) as last_access'))
-            ->where('event_type', 'view')
+        $viewsByDay = [];
+        $cursor = $startLocal->copy();
+        while ($cursor->lte($endLocal)) {
+            $dateStr = $cursor->toDateString();
+            $viewsByDay[] = [
+                'date' => $dateStr,
+                'count' => (int) ($rawChart[$dateStr] ?? 0),
+            ];
+            $cursor->addDay();
+        }
+
+        // 10. Últimos acessos dos usuários autenticados no período (convertidos para America/Sao_Paulo)
+        $usersAccess = (clone $viewsQuery)
+            ->select('user_id', DB::raw('MAX(created_at) as last_access'), DB::raw('COUNT(*) as access_count'))
             ->whereNotNull('user_id')
+            ->where('user_id', '!=', '')
             ->groupBy('user_id')
             ->orderByDesc('last_access')
-            ->limit(50)
+            ->limit(500)
             ->with('user:id,name,email')
             ->get()
-            ->map(function ($item) {
+            ->map(function ($item) use ($tz) {
+                $lastAccessIso = $item->last_access
+                    ? Carbon::parse($item->last_access, 'UTC')->setTimezone($tz)->toIso8601String()
+                    : null;
                 return [
                     'user_id' => $item->user_id,
                     'name' => $item->user ? $item->user->name : 'Usuário Removido',
                     'email' => $item->user ? $item->user->email : null,
-                    'last_access' => $item->last_access, // Já é datetime string ou Carbon se cast
-                    // Se precisar formatar no backend: Carbon::parse($item->last_access)->format('d/m/Y H:i')
+                    'last_access' => $lastAccessIso,
+                    'access_count' => (int) ($item->access_count ?? 0),
                 ];
-            });
+            })
+            ->values();
 
         return response()->json([
             'overview' => [
                 'total_views' => $totalViews,
                 'active_users' => $activeUsers,
+                'unique_visitors' => $uniqueVisitors,
+                'unique_sessions' => $uniqueSessions,
+                'returning_visitors' => $returningVisitors,
+                'new_visitors' => $newVisitors,
+                'pages_per_session' => $pagesPerSession,
+                'engaged_sessions' => $engagedSessions,
+                'engagement_rate' => $engagementRate,
+                'avg_time_on_page_sec' => $avgTimeOnPageSec,
             ],
+            'traffic_split' => [
+                'humans' => $humanViews,
+                'bots' => $botViews,
+                'bot_percent' => $botPercent,
+            ],
+            'devices' => $devices,
+            'channels' => $channels,
+            'utm_campaigns' => $utmCampaigns,
+            'top_pages' => $topPages,
             'top_courses' => $topCourses,
             'top_activities' => $topActivities,
             'views_chart' => $viewsByDay,
             'users_access' => $usersAccess,
         ]);
+    }
+
+    /**
+     * Exclui um evento de tracking.
+     */
+    public function destroy(int $id): JsonResponse
+    {
+        $event = TrackingEvent::find($id);
+        if (!$event) {
+            return response()->json(['message' => 'Evento não encontrado'], 404);
+        }
+        $event->delete();
+        return response()->json(['message' => 'Evento removido com sucesso']);
+    }
+
+    private function isBotUserAgent(?string $userAgent): bool
+    {
+        if (!$userAgent || trim($userAgent) === '') {
+            return true;
+        }
+
+        $ua = mb_strtolower($userAgent);
+        foreach (self::BOT_UA_KEYWORDS as $keyword) {
+            if (str_contains($ua, $keyword)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Filtra tráfego de bots sem descartar registros históricos legados (onde user_agent é NULL e is_bot é false).
+     */
+    private function applyNonBotFilter($query)
+    {
+        return $query
+            ->where(function ($q) {
+                $q->where('is_bot', false)->orWhereNull('is_bot');
+            })
+            ->where(function ($q) {
+                $q->whereNull('user_agent')
+                    ->orWhere('user_agent', '')
+                    ->orWhere(function ($uaQuery) {
+                        foreach (self::BOT_UA_KEYWORDS as $keyword) {
+                            $uaQuery->whereRaw('LOWER(user_agent) NOT LIKE ?', ['%' . $keyword . '%']);
+                        }
+                    });
+            });
+    }
+
+    private function classifyDevice(?string $userAgent, ?string $storedDevice = null): string
+    {
+        if ($storedDevice && in_array($storedDevice, ['mobile', 'tablet', 'desktop'], true)) {
+            return $storedDevice;
+        }
+
+        if (!$userAgent || trim($userAgent) === '') {
+            return 'desktop';
+        }
+
+        $ua = strtolower($userAgent);
+        if (preg_match('/ipad|tablet|kindle|playbook|silk|android(?!.*mobile)/i', $ua)) {
+            return 'tablet';
+        }
+        if (preg_match('/android.*mobile|iphone|ipod|blackberry|iemobile|opera mini|fban|fbav|mobile/i', $ua)) {
+            return 'mobile';
+        }
+
+        return 'desktop';
+    }
+
+    private function classifyChannel(?string $referrer, ?string $utmSource, string $rootDomain): string
+    {
+        $cleanUtm = trim((string) $utmSource);
+        $cleanRef = trim((string) $referrer);
+
+        if ($cleanRef === '') {
+            return $cleanUtm !== '' ? $cleanUtm : 'Direto';
+        }
+
+        $refHost = strtolower((string) parse_url($cleanRef, PHP_URL_HOST));
+        $refHost = preg_replace('/^www\./', '', $refHost);
+
+        if ($refHost === '' || ($rootDomain !== '' && str_contains($refHost, strtolower($rootDomain)))) {
+            return $cleanUtm !== '' ? $cleanUtm : 'Direto';
+        }
+
+        if (str_contains($refHost, 'facebook.com') || str_contains($refHost, 'fb.com')) {
+            return 'Facebook';
+        }
+        if (str_contains($refHost, 'instagram.com')) {
+            return 'Instagram';
+        }
+        if (str_contains($refHost, 'google.')) {
+            return 'Google (Orgânico)';
+        }
+        if (str_contains($refHost, 'bing.com')) {
+            return 'Bing';
+        }
+        if (str_contains($refHost, 'whatsapp')) {
+            return 'WhatsApp';
+        }
+        if (str_contains($refHost, 'youtube.com') || str_contains($refHost, 'youtu.be')) {
+            return 'YouTube';
+        }
+        if ($refHost === 't.co' || str_contains($refHost, 'twitter.com') || $refHost === 'x.com') {
+            return 'X / Twitter';
+        }
+        if (str_contains($refHost, 'linkedin.com')) {
+            return 'LinkedIn';
+        }
+
+        return $refHost;
+    }
+
+    private function extractPathFromUrl(?string $url): ?string
+    {
+        if (!$url) {
+            return null;
+        }
+
+        if (str_starts_with($url, '/')) {
+            return $url;
+        }
+
+        $path = parse_url($url, PHP_URL_PATH);
+        if (!$path) {
+            return '/';
+        }
+
+        return $path;
     }
 }

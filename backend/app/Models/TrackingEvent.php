@@ -16,9 +16,23 @@ class TrackingEvent extends Model
      */
     protected $fillable = [
         'event_type',
+        'event_name',
         'phone',
         'url',
+        'page_path',
+        'page_title',
+        'referrer',
+        'visitor_id',
+        'session_id',
+        'utm_source',
+        'utm_medium',
+        'utm_campaign',
+        'utm_term',
+        'utm_content',
         'ip_address',
+        'user_agent',
+        'device_type',
+        'is_bot',
         'user_id',
         'resource_type',
         'resource_id',
@@ -33,6 +47,7 @@ class TrackingEvent extends Model
     protected $casts = [
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
+        'is_bot' => 'boolean',
         'metadata' => 'array',
     ];
 

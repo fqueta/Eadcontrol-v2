@@ -868,10 +868,10 @@ export function CourseForm({
         },
         product_ids: c.config?.product_ids ?? [],
         duracao_manual: !!c.config?.duracao_manual,
-        mostrar_botao_certificado: c.config?.mostrar_botao_certificado ?? 's',
-        certificado_requisito: c.config?.certificado_requisito ?? 'percentual',
+        mostrar_botao_certificado: c.config?.mostrar_botao_certificado || 's',
+        certificado_requisito: c.config?.certificado_requisito || 'percentual',
         certificado_percentual: Number(c.config?.certificado_percentual ?? 100),
-        permitir_conclusao_manual: c.config?.permitir_conclusao_manual ?? 's',
+        permitir_conclusao_manual: c.config?.permitir_conclusao_manual || 's',
       },
       aeronaves: c.aeronaves ?? [],
       modulos: (c.modulos ?? []).map((m: any) => ({
@@ -2220,6 +2220,9 @@ export function CourseForm({
       valor_parcela: toMoney(raw.valor_parcela),
       config: {
         ...raw.config,
+        mostrar_botao_certificado: raw.config?.mostrar_botao_certificado || 's',
+        certificado_requisito: raw.config?.certificado_requisito || 'percentual',
+        permitir_conclusao_manual: raw.config?.permitir_conclusao_manual || 's',
         comissao: toMoney(raw.config?.comissao || ''),
         desconto_taxa: raw.config?.desconto_taxa ? toMoney(raw.config.desconto_taxa) : '',
         /**
@@ -3243,21 +3246,21 @@ export function CourseForm({
                   
                   <div className="space-y-2">
                     <Label className="font-bold">ADC: Recheck</Label>
-                    <Select value={form.watch('config.adc.recheck')} onValueChange={(v) => form.setValue('config.adc.recheck', v as any)}>
+                    <Select value={form.watch('config.adc.recheck') || 'n'} onValueChange={(v) => { if (v) form.setValue('config.adc.recheck', v as any, { shouldDirty: true }); }}>
                       <SelectTrigger className="rounded-xl border-slate-200"><SelectValue placeholder="Selecione" /></SelectTrigger>
                       <SelectContent className="rounded-xl"><SelectItem value="s">Ativo</SelectItem><SelectItem value="n">Inativo</SelectItem></SelectContent>
                     </Select>
                   </div>
                   <div className="space-y-2">
                     <Label className="font-bold">ADC: Recorrente</Label>
-                    <Select value={form.watch('config.adc.recorrente')} onValueChange={(v) => form.setValue('config.adc.recorrente', v as any)}>
+                    <Select value={form.watch('config.adc.recorrente') || 'n'} onValueChange={(v) => { if (v) form.setValue('config.adc.recorrente', v as any, { shouldDirty: true }); }}>
                       <SelectTrigger className="rounded-xl border-slate-200"><SelectValue placeholder="Selecione" /></SelectTrigger>
                       <SelectContent className="rounded-xl"><SelectItem value="s">Ativo</SelectItem><SelectItem value="n">Inativo</SelectItem></SelectContent>
                     </Select>
                   </div>
                   <div className="space-y-2">
                     <Label className="font-bold">Botão de Certificado</Label>
-                    <Select value={form.watch('config.mostrar_botao_certificado') ?? 's'} onValueChange={(v) => form.setValue('config.mostrar_botao_certificado', v as any)}>
+                    <Select value={form.watch('config.mostrar_botao_certificado') || 's'} onValueChange={(v) => { if (v) form.setValue('config.mostrar_botao_certificado', v as any, { shouldDirty: true }); }}>
                       <SelectTrigger className="rounded-xl border-slate-200"><SelectValue placeholder="Selecione" /></SelectTrigger>
                       <SelectContent className="rounded-xl"><SelectItem value="s">Mostrar</SelectItem><SelectItem value="n">Ocultar</SelectItem></SelectContent>
                     </Select>
@@ -3265,8 +3268,8 @@ export function CourseForm({
                   <div className="space-y-2">
                     <Label className="font-bold">Conclusão Manual de Atividade</Label>
                     <Select
-                      value={form.watch('config.permitir_conclusao_manual') ?? 's'}
-                      onValueChange={(v) => form.setValue('config.permitir_conclusao_manual', v as any)}
+                      value={form.watch('config.permitir_conclusao_manual') || 's'}
+                      onValueChange={(v) => { if (v) form.setValue('config.permitir_conclusao_manual', v as any, { shouldDirty: true }); }}
                     >
                       <SelectTrigger className="rounded-xl border-slate-200"><SelectValue placeholder="Selecione" /></SelectTrigger>
                       <SelectContent className="rounded-xl">
@@ -3277,7 +3280,7 @@ export function CourseForm({
                   </div>
                   <div className="space-y-2">
                     <Label className="font-bold">Liberação do Certificado</Label>
-                    <Select value={form.watch('config.certificado_requisito') ?? 'percentual'} onValueChange={(v) => form.setValue('config.certificado_requisito', v as any)}>
+                    <Select value={form.watch('config.certificado_requisito') || 'percentual'} onValueChange={(v) => { if (v) form.setValue('config.certificado_requisito', v as any, { shouldDirty: true }); }}>
                       <SelectTrigger className="rounded-xl border-slate-200"><SelectValue placeholder="Selecione" /></SelectTrigger>
                       <SelectContent className="rounded-xl">
                         <SelectItem value="inicio">Desde o início</SelectItem>
