@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,9 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/use-toast';
-import { Star, MoreHorizontal, Eye, Trash2, CheckCircle2, XCircle, Reply } from 'lucide-react';
+import { Star, MoreHorizontal, Eye, Trash2, CheckCircle2, XCircle, Reply, Sparkles, CheckCheck, Settings2, Loader2 } from 'lucide-react';
+import { Switch } from '@/components/ui/switch';
+import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -38,6 +40,103 @@ export default function CommentsModeration() {
   const [replyOpen, setReplyOpen] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [replyTargetId, setReplyTargetId] = useState<number | string | null>(null);
+
+  // Moderação automática / IA
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
+  const [aiForm, setAiForm] = useState<{
+    enabled: boolean;
+    mode: 'auto_approve_safe' | 'auto_approve_and_reply' | 'auto_approve_all';
+    provider: string;
+    model: string;
+    auto_reply_praise: boolean;
+    auto_reply_questions: boolean;
+    custom_instructions: string;
+  }>({
+    enabled: false,
+    mode: 'auto_approve_and_reply',
+    provider: '',
+    model: '',
+    auto_reply_praise: false,
+    auto_reply_questions: true,
+    custom_instructions: '',
+  });
+
+  const moderationSettingsQuery = useQuery({
+    queryKey: ['admin-comments-moderation-settings'],
+    queryFn: async () => commentsService.getModerationSettings(),
+    staleTime: 60 * 1000,
+    refetchOnWindowFocus: false,
+  });
+
+  useEffect(() => {
+    const s = (moderationSettingsQuery.data as any)?.settings;
+    if (s) {
+      setAiForm({
+        enabled: !!s.enabled,
+        mode: s.mode || 'auto_approve_and_reply',
+        provider: s.provider || '',
+        model: s.model || '',
+        auto_reply_praise: !!s.auto_reply_praise,
+        auto_reply_questions: s.auto_reply_questions !== false,
+        custom_instructions: s.custom_instructions || '',
+      });
+    }
+  }, [moderationSettingsQuery.data]);
+
+  const saveModerationSettingsMutation = useMutation({
+    mutationFn: async () => commentsService.saveModerationSettings(aiForm),
+    onSuccess: () => {
+      toast({ title: 'Configurações salvas', description: 'A moderação automática de comentários foi atualizada.' });
+      queryClient.invalidateQueries({ queryKey: ['admin-comments-moderation-settings'] });
+      setAiSettingsOpen(false);
+    },
+    onError: (err: any) => {
+      toast({ title: 'Erro ao salvar', description: String(err?.message || 'Tente novamente.'), variant: 'destructive' } as any);
+    },
+  });
+
+  const aiTriageMutation = useMutation({
+    mutationFn: async () => commentsService.aiTriagePending(15),
+    onSuccess: (res: any) => {
+      const sum = res?.summary || {};
+      const rem = typeof res?.remaining_pending === 'number' ? res.remaining_pending : null;
+      const remSuffix = rem && rem > 0 ? ` · Restam ${rem} pendente(s) (clique novamente para continuar)` : '';
+      toast({
+        title: 'Triagem automática concluída',
+        description: `Processados: ${sum.processed ?? 0} · Aprovados: ${sum.approved ?? 0} · Respondidos: ${sum.replied ?? 0} · Rejeitados: ${sum.rejected ?? 0} · Para revisão: ${sum.kept_pending ?? 0}${remSuffix}`,
+      });
+      setPage(1);
+      queryClient.invalidateQueries({ queryKey: ['admin-comments'] });
+      queryClient.refetchQueries({ queryKey: ['admin-comments'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-pending-comments'] });
+      queryClient.refetchQueries({ queryKey: ['admin-pending-comments'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-comments-moderation-settings'] });
+    },
+    onError: (err: any) => {
+      const msg = String(err?.response?.data?.message || err?.body?.message || err?.message || 'Verifique a configuração de IA.');
+      toast({ title: 'Erro na triagem', description: msg, variant: 'destructive' } as any);
+    },
+  });
+
+  const bulkApprovePendingMutation = useMutation({
+    mutationFn: async () => commentsService.bulkApprovePending(),
+    onSuccess: (res: any) => {
+      toast({
+        title: 'Pendentes aprovados',
+        description: String(res?.message || 'Comentários pendentes aprovados com sucesso.'),
+      });
+      setPage(1);
+      queryClient.invalidateQueries({ queryKey: ['admin-comments'] });
+      queryClient.refetchQueries({ queryKey: ['admin-comments'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-pending-comments'] });
+      queryClient.refetchQueries({ queryKey: ['admin-pending-comments'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-comments-moderation-settings'] });
+    },
+    onError: (err: any) => {
+      const msg = String(err?.response?.data?.message || err?.body?.message || err?.message || 'Tente novamente.');
+      toast({ title: 'Erro ao aprovar em lote', description: msg, variant: 'destructive' } as any);
+    },
+  });
 
   /**
    * inlineReplyVisible / inlineReplyValue
@@ -225,14 +324,15 @@ export default function CommentsModeration() {
    * pt-BR: Busca comentários do backend com filtro de status.
    * en-US: Fetch comments from backend with status filter.
    */
-  const commentsQuery = useQuery({
-    queryKey: ['admin-comments', status, page, perPage],
-    queryFn: async () => {
+  const commentsQuery = useInfiniteQuery({
+    queryKey: ['admin-comments', status, perPage],
+    initialPageParam: 1,
+    queryFn: async ({ pageParam = 1 }) => {
       const s = status === 'all' ? undefined : status;
-      const res = await commentsService.adminList(s, page, perPage);
-      
+      const res = await commentsService.adminList(s, Number(pageParam), perPage);
+
       let rawItems: any[] = [];
-      let current = 1;
+      let current = Number(pageParam);
       let last = 1;
       let total = 0;
 
@@ -241,20 +341,54 @@ export default function CommentsModeration() {
         total = res.length;
       } else {
         rawItems = Array.isArray(res?.data) ? res.data : [];
-        current = Number(res?.current_page ?? res?.page ?? 1);
+        current = Number(res?.current_page ?? res?.page ?? pageParam);
         last = Number(res?.last_page ?? res?.total_pages ?? 1);
         total = Number(res?.total ?? rawItems.length);
       }
 
       const items = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
-      // pt-BR: O backend agora envia a estrutura aninhada no campo 'replies'.
-      // en-US: Backend now sends the nested structure in the 'replies' field.
       return { items, page: current, lastPage: last, total, rawItems };
     },
+    getNextPageParam: (lastPage) =>
+      lastPage.page < lastPage.lastPage ? lastPage.page + 1 : undefined,
     staleTime: 30 * 1000,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
+
+  const allLoadedItems = useMemo(() => {
+    const pages = commentsQuery.data?.pages ?? [];
+    const seen = new Set<string>();
+    const merged: any[] = [];
+    for (const p of pages) {
+      for (const item of p.items ?? []) {
+        const key = String(item?.id ?? '');
+        if (!key || !seen.has(key)) {
+          if (key) seen.add(key);
+          merged.push(item);
+        }
+      }
+    }
+    return merged;
+  }, [commentsQuery.data]);
+
+  const totalComments = commentsQuery.data?.pages?.[0]?.total ?? allLoadedItems.length;
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && commentsQuery.hasNextPage && !commentsQuery.isFetchingNextPage) {
+          commentsQuery.fetchNextPage();
+        }
+      },
+      { rootMargin: '250px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [commentsQuery.hasNextPage, commentsQuery.isFetchingNextPage, commentsQuery.fetchNextPage]);
 
   /**
    * filtered
@@ -264,7 +398,7 @@ export default function CommentsModeration() {
   const focusedCommentId = searchParams.get('comment_id');
 
   const filtered = useMemo(() => {
-    let rootItems = Array.isArray(commentsQuery.data?.items) ? commentsQuery.data.items : [];
+    let rootItems = allLoadedItems;
     if (focusedCommentId) {
       rootItems = rootItems.filter((c: any) => String(c?.id) === String(focusedCommentId));
     }
@@ -275,7 +409,7 @@ export default function CommentsModeration() {
       const author = formatAuthor(c).toLowerCase();
       return body.includes(q) || author.includes(q);
     });
-  }, [commentsQuery.data?.items, search, focusedCommentId]);
+  }, [allLoadedItems, search, focusedCommentId]);
 
   // Expande automaticamente o comentário focado quando acessado via ?comment_id=
   useEffect(() => {
@@ -328,7 +462,7 @@ export default function CommentsModeration() {
    * en-US: Filters replies present only in current page by parent_id reference.
    */
   function getRepliesInCurrentPage(parentId: number | string) {
-    const rawList = Array.isArray((commentsQuery.data as any)?.rawItems) ? (commentsQuery.data as any).rawItems : [];
+    const rawList = allLoadedItems;
     const pid = String(parentId);
     return rawList.filter((it: any) => String(it?.parent_id ?? it?.parentId ?? '') === pid);
   }
@@ -802,10 +936,173 @@ export default function CommentsModeration() {
     <div className="container mx-auto p-4">
       <Card>
         <CardHeader>
-          <CardTitle>Moderação de Comentários</CardTitle>
-          <CardDescription>Filtre, aprove, rejeite ou exclua comentários enviados pelos alunos.</CardDescription>
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <CardTitle>Moderação de Comentários</CardTitle>
+              <CardDescription>Filtre, aprove, rejeite ou automatize a triagem de comentários enviados pelos alunos.</CardDescription>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => setAiSettingsOpen(true)}
+              >
+                <Settings2 className="h-4 w-4" />
+                Moderação Automática / IA
+                {(moderationSettingsQuery.data as any)?.settings?.enabled && (
+                  <Badge className="ml-1 bg-emerald-500/15 text-emerald-700 border-none text-[10px] px-1.5 py-0">
+                    Ativa
+                  </Badge>
+                )}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="gap-1.5"
+                disabled={aiTriageMutation.isPending}
+                onClick={() => aiTriageMutation.mutate()}
+              >
+                {aiTriageMutation.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="h-4 w-4 text-amber-500" />
+                )}
+                {aiTriageMutation.isPending ? 'Triando...' : 'Triar Pendentes com IA'}
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                className="gap-1.5"
+                disabled={bulkApprovePendingMutation.isPending}
+                onClick={() => {
+                  const count = (moderationSettingsQuery.data as any)?.pending_count;
+                  const msg = count
+                    ? `Aprovar todos os ${count} comentários pendentes de uma vez?`
+                    : 'Aprovar todos os comentários pendentes de uma vez?';
+                  if (window.confirm(msg)) {
+                    bulkApprovePendingMutation.mutate();
+                  }
+                }}
+              >
+                {bulkApprovePendingMutation.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <CheckCheck className="h-4 w-4" />
+                )}
+                Aprovar Todos Pendentes
+              </Button>
+            </div>
+          </div>
         </CardHeader>
         <CardContent>
+          {/* Modal de Configurações de Moderação Automática / IA */}
+          <Dialog open={aiSettingsOpen} onOpenChange={setAiSettingsOpen}>
+            <DialogContent className="sm:max-w-[560px]">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <Sparkles className="h-5 w-5 text-amber-500" />
+                  Moderação Automática &amp; IA
+                </DialogTitle>
+                <DialogDescription>
+                  Configure como novos comentários são triados automaticamente para reduzir o trabalho manual.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-4 pt-2">
+                <div className="flex items-center justify-between rounded-lg border p-3 bg-muted/20">
+                  <div>
+                    <Label htmlFor="ai_mod_enabled" className="font-semibold">Ativar moderação automática</Label>
+                    <p className="text-xs text-muted-foreground">Processa automaticamente cada novo comentário enviado pelos alunos.</p>
+                  </div>
+                  <Switch
+                    id="ai_mod_enabled"
+                    checked={aiForm.enabled}
+                    onCheckedChange={(checked) => setAiForm((prev) => ({ ...prev, enabled: checked }))}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Modo de operação</Label>
+                  <Select
+                    value={aiForm.mode}
+                    onValueChange={(v) => setAiForm((prev) => ({ ...prev, mode: v as any }))}
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto_approve_and_reply">IA: Aprovar elogios e responder dúvidas simples</SelectItem>
+                      <SelectItem value="auto_approve_safe">IA: Aprovar elogios/seguros (reter dúvidas para o admin)</SelectItem>
+                      <SelectItem value="auto_approve_all">Sem IA: Aprovação automática simples (filtro básico)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {aiForm.mode !== 'auto_approve_all' && (
+                  <>
+                    <div className="space-y-1.5">
+                      <Label>Provedor de IA</Label>
+                      <Select
+                        value={aiForm.provider || '__auto__'}
+                        onValueChange={(v) => setAiForm((prev) => ({ ...prev, provider: v === '__auto__' ? '' : v }))}
+                      >
+                        <SelectTrigger><SelectValue placeholder="Automático (padrão do tenant)" /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__auto__">Automático (padrão configurado)</SelectItem>
+                          {(((moderationSettingsQuery.data as any)?.available_providers) || []).map((p: any) => (
+                            <SelectItem key={p.name} value={p.name}>
+                              {p.label} {p.configured ? '(Configurado)' : '(Sem chave)'}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {aiForm.mode === 'auto_approve_and_reply' && (
+                      <div className="space-y-2 rounded-lg border p-3">
+                        <label className="flex items-center gap-2 text-sm cursor-pointer">
+                          <Checkbox
+                            checked={aiForm.auto_reply_questions}
+                            onCheckedChange={(c) => setAiForm((prev) => ({ ...prev, auto_reply_questions: !!c }))}
+                          />
+                          Responder dúvidas sobre a aula automaticamente
+                        </label>
+                        <label className="flex items-center gap-2 text-sm cursor-pointer">
+                          <Checkbox
+                            checked={aiForm.auto_reply_praise}
+                            onCheckedChange={(c) => setAiForm((prev) => ({ ...prev, auto_reply_praise: !!c }))}
+                          />
+                          Responder elogios com agradecimento curto
+                        </label>
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                      <Label>Instruções personalizadas (opcional)</Label>
+                      <Textarea
+                        value={aiForm.custom_instructions}
+                        onChange={(e) => setAiForm((prev) => ({ ...prev, custom_instructions: e.target.value }))}
+                        placeholder="Ex.: Assine como Equipe Incluir & Educar. Para suporte técnico, oriente clicar no botão de WhatsApp."
+                        rows={3}
+                      />
+                    </div>
+                  </>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2 border-t">
+                  <Button type="button" variant="outline" onClick={() => setAiSettingsOpen(false)}>Cancelar</Button>
+                  <Button
+                    type="button"
+                    disabled={saveModerationSettingsMutation.isPending}
+                    onClick={() => saveModerationSettingsMutation.mutate()}
+                  >
+                    {saveModerationSettingsMutation.isPending ? 'Salvando...' : 'Salvar configurações'}
+                  </Button>
+                </div>
+              </div>
+            </DialogContent>
+          </Dialog>
           {renderCommentDetails(detailComment)}
           {/* pt-BR: Modal para resposta do moderador */}
           {/* en-US: Modal for moderator reply */}
@@ -952,7 +1249,7 @@ export default function CommentsModeration() {
                   const body = String(c?.body ?? '').slice(0, 160);
                   const st = String(c?.status ?? '').toLowerCase();
                   const sentAt = c?.created_at ? new Date(String(c.created_at)).toLocaleString() : '';
-                  const rawList = Array.isArray(commentsQuery.data?.items) ? (commentsQuery.data.items as any[]) : [];
+                  const rawList = allLoadedItems;
                   const replyCount = rawList.filter(
                     (it) => String(it?.parent_id ?? it?.parentId ?? '') === String(c?.id ?? '')
                   ).length;
@@ -998,6 +1295,36 @@ export default function CommentsModeration() {
                         <TableCell>
                           <div className="flex flex-col gap-1.5 items-start">
                             {renderStatusBadge(st)}
+                            {(() => {
+                              if (c?.meta?.ai_generated) {
+                                return (
+                                  <span
+                                    title="Resposta gerada automaticamente pela IA"
+                                    className="inline-flex items-center gap-1 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 px-2 py-0.5 text-[10px] font-semibold"
+                                  >
+                                    <Sparkles size={10} />
+                                    Resposta IA
+                                  </span>
+                                );
+                              }
+                              const aiMod = c?.ai_moderation || c?.meta?.ai_moderation;
+                              if (!aiMod) return null;
+                              const label =
+                                aiMod.action === 'approve'
+                                  ? 'Aprovado por IA'
+                                  : aiMod.action === 'reject'
+                                    ? 'Rejeitado por IA'
+                                    : 'Triado por IA';
+                              return (
+                                <span
+                                  title={aiMod.reason || 'Moderado automaticamente por IA'}
+                                  className="inline-flex items-center gap-1 rounded-full bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300 px-2 py-0.5 text-[10px] font-semibold"
+                                >
+                                  <Sparkles size={10} />
+                                  {label}
+                                </span>
+                              );
+                            })()}
                             {(getRepliesCount(c) > 0 || replyCount > 0) && (
                               <span className="text-[10px] text-primary font-medium bg-primary/10 px-1.5 py-0.5 rounded flex items-center gap-1">
                                 <Reply size={10} /> {(getRepliesCount(c) || replyCount)}
@@ -1119,28 +1446,30 @@ export default function CommentsModeration() {
             </Table>
           )}
 
-          {/* Pagination Controls */}
-          {!commentsQuery.isPending && commentsQuery.data && commentsQuery.data.lastPage > 1 && (
-            <div className="flex items-center justify-between mt-4">
-              <p className="text-sm text-muted-foreground">Página {page} de {commentsQuery.data.lastPage}</p>
-              <div className="flex gap-2">
+          {/* Infinite Scroll Sentinel & Status */}
+          {!commentsQuery.isPending && allLoadedItems.length > 0 && (
+            <div ref={loadMoreRef} className="flex flex-col items-center justify-center gap-2 py-4 mt-2 border-t border-dashed">
+              <p className="text-xs text-muted-foreground">
+                Exibindo {allLoadedItems.length} de {totalComments} comentário(s)
+              </p>
+              {commentsQuery.isFetchingNextPage ? (
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Carregando mais comentários...
+                </div>
+              ) : commentsQuery.hasNextPage ? (
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setPage(Math.max(1, page - 1))}
-                  disabled={page <= 1}
+                  onClick={() => commentsQuery.fetchNextPage()}
                 >
-                  Anterior
+                  Carregar mais
                 </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setPage(Math.min(commentsQuery.data.lastPage, page + 1))}
-                  disabled={page >= commentsQuery.data.lastPage}
-                >
-                  Próxima
-                </Button>
-              </div>
+              ) : (
+                <span className="text-[11px] text-muted-foreground/70">
+                  Todos os comentários foram carregados.
+                </span>
+              )}
             </div>
           )}
         </CardContent>

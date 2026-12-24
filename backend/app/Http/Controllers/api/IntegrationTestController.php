@@ -5,6 +5,7 @@ namespace App\Http\Controllers\api;
 use App\Http\Controllers\Controller;
 use App\Jobs\TranscodeVideoHlsJob;
 use App\Models\MediaFile;
+use App\Services\Ai\LlmProviderFactory;
 use App\Services\Integrations\IntegrationStrategyFactory;
 use App\Services\Media\R2StorageService;
 use Illuminate\Http\Request;
@@ -46,6 +47,43 @@ class IntegrationTestController extends Controller
         }
 
         try {
+            // Teste direto para provedores de IA (gemini, deepseek, openai, claude)
+            if (in_array(strtolower($slug), ['gemini', 'deepseek', 'openai', 'claude'], true)) {
+                $providerKey = strtolower($slug);
+                $config = $request->input('config', []);
+                if (!is_array($config)) {
+                    $config = [];
+                }
+                $overrides = [];
+                if (!empty($config['api_key'])) {
+                    $overrides['api_key'] = trim((string) $config['api_key']);
+                }
+                if (!empty($config['default_model'])) {
+                    $overrides['default_model'] = trim((string) $config['default_model']);
+                    $overrides['model'] = trim((string) $config['default_model']);
+                }
+
+                try {
+                    $llm = LlmProviderFactory::create($providerKey, $overrides);
+                    $res = $llm->chat([
+                        ['role' => 'user', 'content' => 'Responda apenas OK.'],
+                    ], [
+                        'max_tokens' => 10,
+                        'temperature' => 0,
+                    ]);
+
+                    return response()->json([
+                        'success' => true,
+                        'message' => "Conexão validada com sucesso! Modelo: {$res->model}",
+                    ], 200);
+                } catch (\Throwable $aiEx) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => $aiEx->getMessage(),
+                    ], 422);
+                }
+            }
+
             $provider = IntegrationStrategyFactory::make($slug);
             $config = $request->input('config', []);
 

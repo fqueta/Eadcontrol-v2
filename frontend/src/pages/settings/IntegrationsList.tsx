@@ -18,7 +18,8 @@ import {
   Zap,
   Settings2,
   Smartphone,
-  Lock
+  Lock,
+  Bot
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -74,6 +75,7 @@ import { R2ConfigDialog } from '@/components/settings/integrations/R2ConfigDialo
 import { VimeoConfigDialog } from '@/components/settings/integrations/VimeoConfigDialog';
 import { EvolutionGoConfigDialog } from '@/components/settings/integrations/EvolutionGoConfigDialog';
 import { YouTubeConfigDialog } from '@/components/settings/integrations/YouTubeConfigDialog';
+import { AiProviderConfigDialog } from '@/components/settings/integrations/AiProviderConfigDialog';
 import { Switch } from '@/components/ui/switch';
 
 export default function IntegrationsList() {
@@ -91,6 +93,7 @@ export default function IntegrationsList() {
   const [isVimeoModalOpen, setIsVimeoModalOpen] = useState(false);
   const [isEvolutionModalOpen, setIsEvolutionModalOpen] = useState(false);
   const [isYouTubeModalOpen, setIsYouTubeModalOpen] = useState(false);
+  const [isAiModalOpen, setIsAiModalOpen] = useState(false);
 
   const { data: listData, isLoading: isLoadingList, refetch: refetchList } = useApiCredentialsList({ 
     page: 1, 
@@ -117,6 +120,9 @@ export default function IntegrationsList() {
   const asaasCredential = useMemo(() => items.find(i => i.slug === 'asaas'), [items]);
   const evolutionCredential = useMemo(() => items.find(i => i.slug === 'evolution-go'), [items]);
   const youtubeCredential = useMemo(() => items.find(i => i.slug === 'youtube'), [items]);
+  const geminiCredential = useMemo(() => items.find(i => i.slug === 'gemini'), [items]);
+  const deepseekCredential = useMemo(() => items.find(i => i.slug === 'deepseek'), [items]);
+  const openaiCredential = useMemo(() => items.find(i => i.slug === 'openai'), [items]);
 
   const filteredItems = useMemo(() => {
     if (!search.trim()) return items;
@@ -450,6 +456,57 @@ export default function IntegrationsList() {
               </Button>
             </CardContent>
           </Card>
+
+          {/* Card Unificado: Inteligência Artificial (IA) */}
+          <Card className="border-violet-200/70 dark:border-violet-900/50 shadow-sm hover:shadow-md transition-all">
+            <CardHeader className="pb-2">
+              <div className="flex items-center justify-between">
+                <div className="w-10 h-10 rounded-xl bg-violet-100 dark:bg-violet-950/60 text-violet-600 flex items-center justify-center">
+                  <Bot className="w-5 h-5" />
+                </div>
+                {geminiCredential?.active || deepseekCredential?.active || openaiCredential?.active ? (
+                  <Badge className="bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/20 border-none">
+                    IA Ativa
+                  </Badge>
+                ) : (
+                  <Badge variant="outline" className="text-zinc-500 border-dashed">
+                    Não configurado
+                  </Badge>
+                )}
+              </div>
+              <CardTitle className="text-lg font-bold mt-2">Inteligência Artificial (IA)</CardTitle>
+              <CardDescription className="text-xs">
+                Moderação automática de comentários, respostas inteligentes e agentes de atendimento.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4 pt-1">
+              <div className="text-xs space-y-1 text-muted-foreground bg-violet-50/60 dark:bg-violet-950/30 p-2.5 rounded-lg border border-violet-100 dark:border-violet-900/40">
+                <div className="flex justify-between">
+                  <span>Provedores:</span>
+                  <span className="font-medium text-foreground truncate max-w-[160px]">
+                    {[
+                      geminiCredential?.active ? 'Gemini' : null,
+                      deepseekCredential?.active ? 'DeepSeek' : null,
+                      openaiCredential?.active ? 'OpenAI' : null,
+                    ]
+                      .filter(Boolean)
+                      .join(', ') || 'Nenhum ativo'}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Suportados:</span>
+                  <span className="font-medium text-foreground">Gemini · DeepSeek · OpenAI</span>
+                </div>
+              </div>
+              <Button
+                onClick={() => setIsAiModalOpen(true)}
+                className="w-full gap-2 bg-violet-600 hover:bg-violet-700 text-white shadow-sm"
+              >
+                <Settings2 className="w-4 h-4" />
+                Configurar IA
+              </Button>
+            </CardContent>
+          </Card>
         </div>
       )}
 
@@ -758,6 +815,17 @@ export default function IntegrationsList() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <AiProviderConfigDialog
+        open={isAiModalOpen}
+        onOpenChange={setIsAiModalOpen}
+        credentials={{
+          gemini: geminiCredential,
+          deepseek: deepseekCredential,
+          openai: openaiCredential,
+        }}
+        onSaved={() => refetchList()}
+      />
     </div>
   );
 }

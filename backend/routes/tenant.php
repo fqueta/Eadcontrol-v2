@@ -274,6 +274,10 @@ Route::name('api.')->prefix('api/v1')->middleware([
         // Moderação de comentários (admin)
         Route::prefix('admin/comments')->group(function () {
             Route::get('/', [CommentController::class, 'adminIndex'])->name('admin.comments.index');
+            Route::get('moderation-settings', [CommentController::class, 'moderationSettings'])->name('admin.comments.moderation-settings.show');
+            Route::put('moderation-settings', [CommentController::class, 'saveModerationSettings'])->name('admin.comments.moderation-settings.save');
+            Route::post('ai-triage-pending', [CommentController::class, 'aiTriagePending'])->name('admin.comments.ai-triage-pending');
+            Route::post('bulk-approve-pending', [CommentController::class, 'bulkApprovePending'])->name('admin.comments.bulk-approve-pending');
             Route::post('{id}/approve', [CommentController::class, 'approve'])->name('admin.comments.approve');
             Route::post('{id}/reject', [CommentController::class, 'reject'])->name('admin.comments.reject');
             Route::post('{id}/reply', [CommentController::class, 'reply'])->name('admin.comments.reply');

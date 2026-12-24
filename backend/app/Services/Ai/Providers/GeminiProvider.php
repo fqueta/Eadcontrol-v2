@@ -28,7 +28,7 @@ class GeminiProvider extends AbstractLlmProvider
     protected function getChatEndpoint(): string
     {
         $baseUrl = rtrim($this->config['base_url'] ?? 'https://generativelanguage.googleapis.com/v1beta', '/');
-        $model = $this->config['default_model'] ?? 'gemini-2.0-flash';
+        $model = $this->config['default_model'] ?? 'gemini-3.6-flash';
 
         return "{$baseUrl}/models/{$model}:generateContent?key=" . $this->ensureApiKey();
     }
@@ -50,12 +50,24 @@ class GeminiProvider extends AbstractLlmProvider
             ];
         }
 
+        $generationConfig = [
+            'temperature'     => $options['temperature'] ?? 0.7,
+            'maxOutputTokens' => $options['max_tokens'] ?? 600,
+        ];
+
+        if (!empty($options['response_mime_type'])) {
+            $generationConfig['responseMimeType'] = (string) $options['response_mime_type'];
+        }
+
+        if (!empty($options['thinking_level'])) {
+            $generationConfig['thinkingConfig'] = [
+                'thinkingLevel' => (string) $options['thinking_level'],
+            ];
+        }
+
         $payload = [
             'contents' => $contents,
-            'generationConfig' => [
-                'temperature'     => $options['temperature'] ?? 0.7,
-                'maxOutputTokens' => $options['max_tokens'] ?? 600,
-            ],
+            'generationConfig' => $generationConfig,
         ];
 
         if ($systemText !== '') {
@@ -92,9 +104,9 @@ class GeminiProvider extends AbstractLlmProvider
 
     public function chat(array $messages, array $options = []): LlmResponse
     {
-        $model = $options['model'] ?? ($this->config['default_model'] ?? 'gemini-2.0-flash');
-        $fallback = 'gemini-1.5-flash';
-        $modelsToTry = array_values(array_unique(array_filter([$model, $fallback])));
+        $model = $options['model'] ?? ($this->config['default_model'] ?? 'gemini-3.6-flash');
+        $fallbacks = ['gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+        $modelsToTry = array_values(array_unique(array_filter(array_merge([$model], $fallbacks))));
 
         $baseUrl = rtrim($this->config['base_url'] ?? 'https://generativelanguage.googleapis.com/v1beta', '/');
         $apiKey = $this->ensureApiKey();
@@ -103,7 +115,7 @@ class GeminiProvider extends AbstractLlmProvider
 
         foreach ($modelsToTry as $candidateModel) {
             $response = Http::timeout(60)
-                ->retry(1, 500)
+                ->retry(1, 500, null, false)
                 ->withHeaders(['Content-Type' => 'application/json'])
                 ->post("{$baseUrl}/models/{$candidateModel}:generateContent?key={$apiKey}", $payload);
 
@@ -111,9 +123,15 @@ class GeminiProvider extends AbstractLlmProvider
                 return $this->parseChatResponse($response->json() ?? []);
             }
 
-            $lastError = $response->body();
+            $json = $response->json();
+            $lastError = $json['error']['message'] ?? $response->body();
+
+            // Se for erro de autenticação/chave inválida ou cota (401/403/429), não adianta tentar outros modelos.
+            if (in_array($response->status(), [401, 403, 429], true)) {
+                break;
+            }
         }
 
-        throw new \RuntimeException('[gemini] API error: ' . ($lastError ?: 'Erro desconhecido'));
+        throw new \RuntimeException('[gemini] ' . ($lastError ?: 'Erro desconhecido ao comunicar com a API do Google Gemini.'));
     }
 }

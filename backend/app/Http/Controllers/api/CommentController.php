@@ -11,7 +11,10 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
 use App\Models\Option;
 use App\Models\User;
+use App\Jobs\ModerateCommentJob;
 use App\Notifications\NewCommentNotification;
+use App\Services\Ai\CommentAiModerationService;
+use App\Services\Ai\LlmProviderFactory;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Log;
 // Removido import duplicado de Curso para evitar FatalError
@@ -99,7 +102,7 @@ class CommentController extends Controller
                     'id' => $comment->id,
                     'parent_id' => $comment->parent_id,
                     'user_id' => $comment->user_id,
-                    'user_name' => optional($comment->user)->name,
+                    'user_name' => (!empty($comment->meta['ai_generated'])) ? 'Assistente IA' : optional($comment->user)->name,
                     'body' => $comment->body,
                     'rating' => $comment->rating,
                     'created_at' => optional($comment->created_at)->toISOString(),
@@ -234,6 +237,17 @@ class CommentController extends Controller
             Log::error('Erro ao enfileirar notificação de comentário via WhatsApp: ' . $e->getMessage());
         }
 
+        // pt-BR: Dispara moderação automática (IA / heurística) em fila se estiver habilitada.
+        // en-US: Dispatch automatic moderation (AI / heuristic) job when enabled.
+        try {
+            $aiModeration = app(CommentAiModerationService::class);
+            if (!empty($aiModeration->getSettings()['enabled'])) {
+                ModerateCommentJob::dispatch($comment->id);
+            }
+        } catch (\Throwable $e) {
+            Log::error('Erro ao enfileirar moderação automática de comentário: ' . $e->getMessage());
+        }
+
         return response()->json([
             'message' => 'Comentário enviado para moderação',
             'data' => [
@@ -327,7 +341,8 @@ class CommentController extends Controller
             $q->where('commentable_id', $cId);
         }
 
-        $comments = $q->orderByDesc('created_at')->paginate(20);
+        $perPage = max(5, min((int) $request->query('per_page', 20), 50));
+        $comments = $q->orderByDesc('created_at')->orderByDesc('id')->paginate($perPage);
 
         /**
          * Mapear itens para incluir campos amigáveis ao frontend.
@@ -351,10 +366,12 @@ class CommentController extends Controller
                 'user_id' => $c->user_id,
                 // PT: Nome do usuário; `name` é o campo principal no modelo User.
                 // EN: User display name; `name` is primary field in User model.
-                'user_name' => optional($c->user)->name,
+                'user_name' => (!empty($c->meta['ai_generated'])) ? 'Assistente IA' : optional($c->user)->name,
                 'body' => $c->body,
                 'rating' => $c->rating,
                 'status' => $c->status,
+                'meta' => $c->meta,
+                'ai_moderation' => is_array($c->meta) ? ($c->meta['ai_moderation'] ?? null) : null,
                 'created_at' => optional($c->created_at)->toISOString(),
             ];
         });
@@ -391,7 +408,7 @@ class CommentController extends Controller
                 'id' => $r->id,
                 'parent_id' => $parent->id,
                 'user_id' => $r->user_id,
-                'user_name' => optional($r->user)->name,
+                'user_name' => (!empty($r->meta['ai_generated'])) ? 'Assistente IA' : optional($r->user)->name,
                 'body' => $r->body,
                 'status' => $r->status,
                 'created_at' => optional($r->created_at)->toISOString(),
@@ -437,5 +454,119 @@ class CommentController extends Controller
         $comment = Comment::findOrFail($id);
         $comment->delete();
         return response()->json(['message' => 'Comentário removido'], 200);
+    }
+
+    /**
+     * moderationSettings
+     * pt-BR: Retorna configurações de moderação automática/IA, provedores disponíveis e total de pendentes.
+     */
+    public function moderationSettings(CommentAiModerationService $service)
+    {
+        return response()->json([
+            'settings' => $service->getSettings(),
+            'available_providers' => LlmProviderFactory::availableProviders(),
+            'pending_count' => Comment::where('status', 'pending')->count(),
+        ], 200);
+    }
+
+    /**
+     * saveModerationSettings
+     * pt-BR: Salva as configurações de moderação automática/IA.
+     */
+    public function saveModerationSettings(Request $request, CommentAiModerationService $service)
+    {
+        $validated = $request->validate([
+            'enabled' => 'required|boolean',
+            'mode' => 'required|string|in:auto_approve_safe,auto_approve_and_reply,auto_approve_all',
+            'provider' => 'nullable|string|max:50',
+            'model' => 'nullable|string|max:120',
+            'auto_reply_praise' => 'nullable|boolean',
+            'auto_reply_questions' => 'nullable|boolean',
+            'custom_instructions' => 'nullable|string|max:2000',
+            'responder_user_id' => 'nullable|string|max:100',
+        ]);
+
+        $saved = $service->saveSettings($validated);
+
+        return response()->json([
+            'message' => 'Configurações de moderação salvas com sucesso',
+            'settings' => $saved,
+        ], 200);
+    }
+
+    /**
+     * aiTriagePending
+     * pt-BR: Executa triagem automática (IA ou heurística) nos comentários pendentes existentes.
+     */
+    public function aiTriagePending(Request $request, CommentAiModerationService $service)
+    {
+        $limit = max(1, min((int) $request->input('limit', 15), 30));
+        $pending = Comment::where('status', 'pending')
+            ->whereNull('parent_id')
+            ->orderBy('created_at', 'desc')
+            ->limit($limit)
+            ->get();
+
+        $summary = [
+            'processed' => 0,
+            'approved' => 0,
+            'rejected' => 0,
+            'kept_pending' => 0,
+            'replied' => 0,
+            'errors' => 0,
+        ];
+
+        $settings = $service->getSettings();
+
+        // Se o modo exige IA mas nenhum provedor está configurado, retorna aviso claro imediatamente
+        if (($settings['mode'] ?? 'auto_approve_and_reply') !== 'auto_approve_all') {
+            $hasProvider = collect(LlmProviderFactory::availableProviders())->contains(fn ($p) => !empty($p['configured']));
+            if (!$hasProvider) {
+                return response()->json([
+                    'message' => 'Nenhum provedor de IA configurado. Cadastre Google Gemini, DeepSeek ou OpenAI em Configurações → Integrações, ou altere o modo para "Sem IA".',
+                    'warning' => 'unconfigured_ai',
+                    'summary' => $summary,
+                    'remaining_pending' => Comment::where('status', 'pending')->count(),
+                ], 422);
+            }
+        }
+
+        try {
+            $summary = $service->moderateBatch($pending, $settings);
+        } catch (\Throwable $e) {
+            Log::error('Erro na triagem em lote de comentários: ' . $e->getMessage());
+            return response()->json([
+                'message' => $e->getMessage(),
+                'summary' => $summary,
+                'remaining_pending' => Comment::where('status', 'pending')->count(),
+            ], 422);
+        }
+
+        return response()->json([
+            'message' => 'Triagem concluída',
+            'summary' => $summary,
+            'remaining_pending' => Comment::where('status', 'pending')->count(),
+        ], 200);
+    }
+
+    /**
+     * bulkApprovePending
+     * pt-BR: Aprova em lote todos os comentários pendentes (ou apenas os IDs informados).
+     */
+    public function bulkApprovePending(Request $request)
+    {
+        $ids = $request->input('ids');
+        $query = Comment::where('status', 'pending');
+        if (is_array($ids) && count($ids) > 0) {
+            $query->whereIn('id', $ids);
+        }
+
+        $approvedCount = $query->update(['status' => 'approved']);
+
+        return response()->json([
+            'message' => "{$approvedCount} comentário(s) aprovado(s) com sucesso",
+            'approved_count' => $approvedCount,
+            'remaining_pending' => Comment::where('status', 'pending')->count(),
+        ], 200);
     }
 }

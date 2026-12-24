@@ -125,6 +125,46 @@ class CommentsService extends GenericApiService {
   adminReply(id: number | string, body: string) {
     return this.customPost(`/admin/comments/${id}/reply`, { body });
   }
+
+  /**
+   * getModerationSettings
+   * pt-BR: Obtém configurações de moderação automática/IA e provedores disponíveis.
+   */
+  getModerationSettings() {
+    return this.customGet(`/admin/comments/moderation-settings`);
+  }
+
+  /**
+   * saveModerationSettings
+   * pt-BR: Salva configurações de moderação automática/IA.
+   */
+  saveModerationSettings(payload: {
+    enabled: boolean;
+    mode: 'auto_approve_safe' | 'auto_approve_and_reply' | 'auto_approve_all';
+    provider?: string;
+    model?: string;
+    auto_reply_praise?: boolean;
+    auto_reply_questions?: boolean;
+    custom_instructions?: string;
+  }) {
+    return this.customPut(`/admin/comments/moderation-settings`, payload);
+  }
+
+  /**
+   * aiTriagePending
+   * pt-BR: Executa triagem automática (IA ou heurística) nos comentários pendentes.
+   */
+  aiTriagePending(limit: number = 20) {
+    return this.customPost(`/admin/comments/ai-triage-pending`, { limit });
+  }
+
+  /**
+   * bulkApprovePending
+   * pt-BR: Aprova todos os comentários pendentes (ou IDs específicos) em lote.
+   */
+  bulkApprovePending(ids?: Array<number | string>) {
+    return this.customPost(`/admin/comments/bulk-approve-pending`, ids && ids.length > 0 ? { ids } : {});
+  }
 }
 
 // pt-BR: Instancia com endpoint base vazio para evitar duplicar prefixos.
