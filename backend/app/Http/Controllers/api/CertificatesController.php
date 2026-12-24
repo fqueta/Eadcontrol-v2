@@ -12,6 +12,7 @@ use App\Models\Post;
 use App\Models\Turma;
 use App\Services\Qlib;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -58,7 +59,9 @@ class CertificatesController extends Controller
             // Prepara placeholders
             $studentName = $matricula->student ? ($matricula->student->name . ' ' . $matricula->student->lastname) : 'Aluno';
             $courseName = $matricula->course ? $matricula->course->nome : 'Curso';
-            $completionDate = $matricula->data_conclusao ? date('d/m/Y', strtotime($matricula->data_conclusao)) : date('d/m/Y');
+            $completionDate = $matricula->data_conclusao
+                ? Carbon::parse($matricula->data_conclusao, 'UTC')->setTimezone('America/Sao_Paulo')->format('d/m/Y')
+                : Carbon::now('America/Sao_Paulo')->format('d/m/Y');
             $hours = ($matricula->course->carga_horaria ?? $matricula->course->duracao) ?: 'N/A';
 
             // Resolve Datas de Início (data de início da turma ou 1ª atividade concluída)
@@ -306,7 +309,7 @@ class CertificatesController extends Controller
         }
         if (!$startDate) {
             $startDate = $firstCompleted
-                ? date('d/m/Y', strtotime((string) $firstCompleted))
+                ? Carbon::parse((string) $firstCompleted, 'UTC')->setTimezone('America/Sao_Paulo')->format('d/m/Y')
                 : $fallbackFormatted;
         }
 
@@ -374,7 +377,7 @@ class CertificatesController extends Controller
         }
 
         $endDate = $endDateRaw
-            ? date('d/m/Y', strtotime((string) $endDateRaw))
+            ? Carbon::parse((string) $endDateRaw, 'UTC')->setTimezone('America/Sao_Paulo')->format('d/m/Y')
             : $fallbackFormatted;
 
         return [
@@ -731,12 +734,15 @@ class CertificatesController extends Controller
                 return response()->json(['error' => 'Certificado não encontrado.'], 404);
             }
 
-            // Resolve datas considerando turma e atingimento da porcentagem mínima
-            $dates = $this->resolveCertificateDates($matricula, now()->format('d/m/Y'));
+            // Resolve datas considerando turma e atingimento da porcentagem mínima (fuso America/Sao_Paulo)
+            $dates = $this->resolveCertificateDates($matricula, Carbon::now('America/Sao_Paulo')->format('d/m/Y'));
 
-            $completionDate = $matricula->data_conclusao
+            $completionDateRaw = $matricula->data_conclusao
                 ? $matricula->data_conclusao
-                : ($dates['endDateRaw'] ?? now()->toDateString());
+                : ($dates['endDateRaw'] ?? null);
+            $completionDate = $completionDateRaw
+                ? Carbon::parse((string) $completionDateRaw, 'UTC')->setTimezone('America/Sao_Paulo')->format('Y-m-d')
+                : Carbon::now('America/Sao_Paulo')->format('Y-m-d');
 
             $hours = ($matricula->course->carga_horaria ?? $matricula->course->duracao) ?: 'N/A';
             if (is_numeric($hours)) $hours .= ' horas';
