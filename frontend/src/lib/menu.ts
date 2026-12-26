@@ -16,6 +16,7 @@ import {
   MessageSquare,
   Smartphone,
   Bot,
+  Award,
   LucideIcon,
 } from "lucide-react";
 import { MenuItemDTO, MenuItemResolved } from "@/types/menu";
@@ -39,6 +40,7 @@ export const iconMap: Record<string, LucideIcon> = {
   MessageSquare,
   Smartphone,
   Bot,
+  Award,
 };
 
 // Helper to check if can_view is truthy (considers 1, '1', true as truthy)
@@ -347,6 +349,13 @@ export const defaultMenu: MenuItemDTO[] = [
       {
         title: "Acesso de Conteúdo",
         url: "/admin/reports/content-access",
+        permission: "reports.view",
+        can_view: true
+      },
+      {
+        title: "Certificados Baixados",
+        url: "/admin/reports/certificate-downloads",
+        icon: "Award",
         permission: "reports.view",
         can_view: true
       }

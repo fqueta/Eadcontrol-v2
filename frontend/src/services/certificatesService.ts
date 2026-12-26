@@ -108,7 +108,7 @@ class CertificatesService extends BaseApiService {
     return this.get<any>(`/certificates/validate/${encodeURIComponent(String(enrollmentId))}${h}`);
   }
 
-  async generatePdf(enrollmentId: string | number): Promise<Blob> {
+  async generatePdf(enrollmentId: string | number, options?: { source?: string }): Promise<Blob> {
     const url = `${this.API_BASE_URL}/certificates/generate/${encodeURIComponent(String(enrollmentId))}`;
     console.log(`[CertificatesService] Requesting PDF from: ${url}`);
     const headers = this.getHeaders();
@@ -118,7 +118,9 @@ class CertificatesService extends BaseApiService {
     const response = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify({}),
+      body: JSON.stringify({
+        ...(options?.source ? { source: options.source } : {}),
+      }),
     });
     if (!response.ok) {
       const text = await response.text().catch(() => '');
@@ -129,6 +131,41 @@ class CertificatesService extends BaseApiService {
       throw new Error(text || `Falha ao gerar certificado (Status ${response.status})`);
     }
     return response.blob();
+  }
+
+  /**
+   * trackDownload
+   * pt-BR: Registra manualmente evento de download/impressão de certificado.
+   */
+  async trackDownload(payload: { matricula_id: string | number; source?: string }): Promise<any> {
+    return this.post<any>('/certificates/downloads/track', {
+      matricula_id: Number(payload.matricula_id),
+      source: payload.source,
+    });
+  }
+
+  /**
+   * getDownloadsReport
+   * pt-BR: Lista eventos individuais de download de certificados (admin).
+   */
+  async getDownloadsReport(params?: Record<string, any>): Promise<any> {
+    return this.get<any>('/certificates/downloads', params);
+  }
+
+  /**
+   * getEnrollmentsAudit
+   * pt-BR: Lista auditoria consolidada por matrícula/cliente (admin).
+   */
+  async getEnrollmentsAudit(params?: Record<string, any>): Promise<any> {
+    return this.get<any>('/certificates/downloads/enrollments', params);
+  }
+
+  /**
+   * getEnrollmentDownloads
+   * pt-BR: Lista histórico de downloads de uma matrícula específica (admin).
+   */
+  async getEnrollmentDownloads(enrollmentId: string | number): Promise<any> {
+    return this.get<any>(`/certificates/downloads/enrollment/${encodeURIComponent(String(enrollmentId))}`);
   }
 }
 

@@ -217,6 +217,23 @@ export default function EnrollmentTable({
       label = 'Em Progresso';
     }
 
+    const certCount = Number(enroll?.certificate_downloads_count ?? 0);
+    const certStudentCount = Number(enroll?.certificate_student_downloads_count ?? 0);
+    const certLastRaw = enroll?.certificate_last_downloaded_at;
+    const certLastBr = certLastRaw
+      ? new Date(certLastRaw).toLocaleString('pt-BR', {
+          timeZone: 'America/Sao_Paulo',
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : '';
+    const certTitle = certCount > 0
+      ? `Certificado baixado ${certCount}x (${certStudentCount} pelo aluno, ${certCount - certStudentCount} equipe/QR)${certLastBr ? ` • Último: ${certLastBr}` : ''}`
+      : '';
+
     return (
       <div className={`p-1.5 px-2 rounded-lg ${bgColor} border border-transparent hover:border-slate-100 dark:hover:border-slate-800 transition-all space-y-1 group/progress`}>
         <div className="flex items-center justify-between px-0.5">
@@ -224,6 +241,21 @@ export default function EnrollmentTable({
            <span className={`text-[10px] font-black ${textColor}`}>{progress}%</span>
         </div>
         <Progress value={progress} className="h-1 bg-slate-200/50 dark:bg-slate-800/50" indicatorClassName={`${colorClass} transition-all duration-700`} />
+        {certCount > 0 && (
+          <div className="pt-0.5 flex justify-center">
+            <span
+              title={certTitle}
+              className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold border ${
+                certStudentCount > 0
+                  ? 'bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:text-emerald-300'
+                  : 'bg-amber-500/10 text-amber-700 border-amber-500/25 dark:text-amber-300'
+              }`}
+            >
+              <Award className="h-2.5 w-2.5 shrink-0" />
+              Certificado ({certCount}x)
+            </span>
+          </div>
+        )}
       </div>
     );
   }

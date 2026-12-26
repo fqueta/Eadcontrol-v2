@@ -8,6 +8,7 @@ export interface GenerateCertificatePdfParams {
   studentName: string;
   courseTitle: string;
   workloadLabel: string;
+  source?: 'student_portal' | 'certificate_view' | 'admin_panel';
   customPdfGenerator?: (enrollmentId: string | number) => Promise<Blob>;
 }
 
@@ -59,12 +60,13 @@ export async function generateCertificatePdf({
   studentName,
   courseTitle,
   workloadLabel,
+  source,
   customPdfGenerator,
 }: GenerateCertificatePdfParams): Promise<CertificateSource> {
   const safeName = sanitizeFileName(studentName);
 
   // Default to backend PDF generator if not explicitly provided
-  const generator = customPdfGenerator || ((id) => certificatesService.generatePdf(id));
+  const generator = customPdfGenerator || ((id) => certificatesService.generatePdf(id, { source }));
 
   // 1) Try custom backend template first (if available)
   if (generator) {
@@ -131,5 +133,6 @@ export async function generateCertificatePdf({
 
   await tryEmbedValidationQr(enrollmentId, studentId, doc);
   doc.save(`certificado_${safeName}.pdf`);
+  certificatesService.trackDownload({ matricula_id: enrollmentId, source: 'generic_pdf' }).catch(() => {});
   return 'generic';
 }

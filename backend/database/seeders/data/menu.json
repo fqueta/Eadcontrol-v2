@@ -70,6 +70,7 @@
       { "title": "Acesso de conteudo", "url": "/reports/content-access" },
       { "title": "Turmas", "url": "/reports/relatorio-turmas" },
       { "title": "Frequência ao Vivo", "url": "/reports/live-attendance" },
+      { "title": "Certificados Baixados", "url": "/reports/certificate-downloads" },
       { "title": "Financeiro", "url": "/reports/financial" }
     ]
   },

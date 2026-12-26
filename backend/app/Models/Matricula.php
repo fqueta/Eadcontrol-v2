@@ -140,4 +140,9 @@ class Matricula extends Model
     {
         return $this->hasMany(MatriculaStageLog::class, 'matricula_id');
     }
+
+    public function certificateDownloads()
+    {
+        return $this->hasMany(CertificateDownload::class, 'matricula_id');
+    }
 }

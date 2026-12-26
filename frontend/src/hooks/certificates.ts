@@ -166,3 +166,40 @@ export function useValidateCertificate(enrollmentId: string | number, hash?: str
     ...(options || {}),
   });
 }
+
+/**
+ * useCertificateDownloadsReport
+ * pt-BR: Hook para listar eventos individuais de download de certificados (admin).
+ */
+export function useCertificateDownloadsReport(params?: Record<string, any>, options?: any) {
+  return useQuery({
+    queryKey: ['certificate-downloads-report', params || {}],
+    queryFn: () => certificatesService.getDownloadsReport(params),
+    ...(options || {}),
+  });
+}
+
+/**
+ * useCertificateEnrollmentsAudit
+ * pt-BR: Hook para listar auditoria consolidada por matrícula/cliente (admin).
+ */
+export function useCertificateEnrollmentsAudit(params?: Record<string, any>, options?: any) {
+  return useQuery({
+    queryKey: ['certificate-enrollments-audit', params || {}],
+    queryFn: () => certificatesService.getEnrollmentsAudit(params),
+    ...(options || {}),
+  });
+}
+
+/**
+ * useEnrollmentCertificateDownloads
+ * pt-BR: Hook para listar histórico de downloads de uma matrícula específica (admin).
+ */
+export function useEnrollmentCertificateDownloads(enrollmentId?: string | number | null, options?: any) {
+  return useQuery({
+    queryKey: ['enrollment-certificate-downloads', String(enrollmentId || '')],
+    queryFn: () => certificatesService.getEnrollmentDownloads(String(enrollmentId)),
+    enabled: Boolean(enrollmentId),
+    ...(options || {}),
+  });
+}

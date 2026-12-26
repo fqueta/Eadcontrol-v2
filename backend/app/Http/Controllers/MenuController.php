@@ -25,6 +25,9 @@ class MenuController extends Controller
         $ret = [];
         $menu = [];
         $allowedPermissions = false;
+        if (!$permission_id) {
+            $permission_id = Auth::user()?->permission_id;
+        }
         if(!$permission_id){
             return $ret;
         }

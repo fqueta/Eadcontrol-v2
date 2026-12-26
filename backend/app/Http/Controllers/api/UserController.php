@@ -264,7 +264,15 @@ class UserController extends Controller
         if(!$user || ($user->ativo ?? null) !== 's'){
             return response()->json(['error' => 'Usuário inativo'], 419);
         }
-        return response()->json($user);
+
+        $payload = $user->toArray();
+        try {
+            $payload['menu'] = (new \App\Http\Controllers\MenuController())->getMenus($user->permission_id);
+        } catch (\Throwable $e) {
+            $payload['menu'] = [];
+        }
+
+        return response()->json($payload);
     }
 
     public function myInvoices(Request $request)
