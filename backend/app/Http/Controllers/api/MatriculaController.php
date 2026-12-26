@@ -198,12 +198,80 @@ class MatriculaController extends Controller
             }
         }
 
+        // Filtro por status de download do certificado
+        if ($request->filled('certificate_downloaded')) {
+            $certFilter = strtolower(trim((string) $request->input('certificate_downloaded')));
+            try {
+                if (\Illuminate\Support\Facades\Schema::hasTable('certificate_downloads')) {
+                    if (in_array($certFilter, ['yes', 's', '1', 'true'], true)) {
+                        $query->whereExists(function ($sub) {
+                            $sub->select(DB::raw(1))
+                                ->from('certificate_downloads')
+                                ->whereColumn('certificate_downloads.matricula_id', 'matriculas.id');
+                        });
+                    } elseif ($certFilter === 'student') {
+                        $query->whereExists(function ($sub) {
+                            $sub->select(DB::raw(1))
+                                ->from('certificate_downloads')
+                                ->whereColumn('certificate_downloads.matricula_id', 'matriculas.id')
+                                ->where('certificate_downloads.actor_role', 'student');
+                        });
+                    } elseif (in_array($certFilter, ['no', 'n', '0', 'false'], true)) {
+                        $query->whereNotExists(function ($sub) {
+                            $sub->select(DB::raw(1))
+                                ->from('certificate_downloads')
+                                ->whereColumn('certificate_downloads.matricula_id', 'matriculas.id');
+                        });
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Ignora filtro se tabela ainda não existir no tenant
+            }
+        }
+
         $items = $query->paginate($perPage);
+
+        // Carrega estatísticas de download de certificado em uma única consulta para a página atual
+        $certStatsMap = [];
+        try {
+            $pageIds = $items->getCollection()->pluck('id')->all();
+            if (!empty($pageIds) && \Illuminate\Support\Facades\Schema::hasTable('certificate_downloads')) {
+                $certRows = DB::table('certificate_downloads')
+                    ->whereIn('matricula_id', $pageIds)
+                    ->selectRaw("
+                        matricula_id,
+                        COUNT(*) as total_downloads,
+                        SUM(CASE WHEN actor_role = 'student' THEN 1 ELSE 0 END) as student_downloads,
+                        MIN(downloaded_at) as first_downloaded_at,
+                        MAX(downloaded_at) as last_downloaded_at
+                    ")
+                    ->groupBy('matricula_id')
+                    ->get();
+
+                foreach ($certRows as $cr) {
+                    $certStatsMap[(int) $cr->matricula_id] = $cr;
+                }
+            }
+        } catch (\Throwable $e) {
+            $certStatsMap = [];
+        }
+
         // Anexar metacampos a cada item paginado
-        $items->getCollection()->transform(function ($item) {
+        $items->getCollection()->transform(function ($item) use ($certStatsMap) {
             $item->meta = $this->getAllMatriculaMeta($item->id);
             //converte curso_config de json para array
             $item->curso_config = json_decode($item->curso_config, true);
+
+            $cs = $certStatsMap[(int) $item->id] ?? null;
+            $item->certificate_downloaded = $cs ? ((int) $cs->total_downloads > 0) : false;
+            $item->certificate_downloads_count = $cs ? (int) $cs->total_downloads : 0;
+            $item->certificate_student_downloads_count = $cs ? (int) $cs->student_downloads : 0;
+            $item->certificate_first_downloaded_at = ($cs && !empty($cs->first_downloaded_at))
+                ? \Carbon\Carbon::parse((string) $cs->first_downloaded_at, 'UTC')->setTimezone('America/Sao_Paulo')->toIso8601String()
+                : null;
+            $item->certificate_last_downloaded_at = ($cs && !empty($cs->last_downloaded_at))
+                ? \Carbon\Carbon::parse((string) $cs->last_downloaded_at, 'UTC')->setTimezone('America/Sao_Paulo')->toIso8601String()
+                : null;
             
             // Calcular o progresso geral do aluno no curso de forma dinâmica
             try {
@@ -834,6 +902,89 @@ class MatriculaController extends Controller
                 ->toArray();
         } catch (\Throwable $e) {
             $data['stage_logs'] = [];
+        }
+
+        // Auditoria de downloads do certificado
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable('certificate_downloads')) {
+                $summaryRow = DB::table('certificate_downloads')
+                    ->where('matricula_id', $matricula->id)
+                    ->selectRaw("
+                        COUNT(*) as total_downloads,
+                        SUM(CASE WHEN actor_role = 'student' THEN 1 ELSE 0 END) as student_downloads,
+                        SUM(CASE WHEN actor_role = 'admin' THEN 1 ELSE 0 END) as admin_downloads,
+                        SUM(CASE WHEN actor_role = 'public' THEN 1 ELSE 0 END) as public_downloads,
+                        MIN(downloaded_at) as first_downloaded_at,
+                        MAX(downloaded_at) as last_downloaded_at
+                    ")->first();
+
+                $fmtDt = function ($raw) {
+                    if (empty($raw)) {
+                        return [null, null];
+                    }
+                    $dt = \Carbon\Carbon::parse((string) $raw, 'UTC')->setTimezone('America/Sao_Paulo');
+                    return [$dt->toIso8601String(), $dt->format('d/m/Y H:i')];
+                };
+
+                [$firstIso, $firstBr] = $fmtDt($summaryRow->first_downloaded_at ?? null);
+                [$lastIso, $lastBr] = $fmtDt($summaryRow->last_downloaded_at ?? null);
+                $totalDownloads = (int) ($summaryRow->total_downloads ?? 0);
+
+                $data['certificate_downloads_summary'] = [
+                    'downloaded' => $totalDownloads > 0,
+                    'total_downloads' => $totalDownloads,
+                    'student_downloads' => (int) ($summaryRow->student_downloads ?? 0),
+                    'admin_downloads' => (int) ($summaryRow->admin_downloads ?? 0),
+                    'public_downloads' => (int) ($summaryRow->public_downloads ?? 0),
+                    'first_downloaded_at' => $firstIso,
+                    'first_downloaded_at_br' => $firstBr,
+                    'last_downloaded_at' => $lastIso,
+                    'last_downloaded_at_br' => $lastBr,
+                ];
+
+                $downloads = DB::table('certificate_downloads as cd')
+                    ->leftJoin('users as actors', 'cd.downloaded_by_user_id', '=', 'actors.id')
+                    ->leftJoin('certificate_models as cm', 'cd.certificate_model_id', '=', 'cm.id')
+                    ->where('cd.matricula_id', $matricula->id)
+                    ->select([
+                        'cd.id',
+                        'cd.actor_role',
+                        'cd.source',
+                        'cd.ip_address',
+                        'cd.device_type',
+                        'cd.metadata',
+                        'cd.downloaded_at',
+                        'actors.name as actor_name',
+                        'cm.name as model_name',
+                    ])
+                    ->orderByDesc('cd.downloaded_at')
+                    ->orderByDesc('cd.id')
+                    ->limit(30)
+                    ->get();
+
+                $data['certificate_downloads'] = $downloads->map(function ($row) use ($fmtDt) {
+                    $meta = is_string($row->metadata) ? (json_decode($row->metadata, true) ?: []) : ((array) ($row->metadata ?? []));
+                    [$iso, $br] = $fmtDt($row->downloaded_at ?? null);
+                    return [
+                        'id' => (int) $row->id,
+                        'actor_role' => $row->actor_role,
+                        'actor_name' => $row->actor_name ?: ($meta['actor_name'] ?? ($row->actor_role === 'public' ? 'Validação Pública (QR)' : 'Sistema')),
+                        'source' => $row->source,
+                        'model_name' => $row->model_name ?: ($meta['model_name'] ?? null),
+                        'ip_address' => $row->ip_address,
+                        'device_type' => $row->device_type,
+                        'metadata' => $meta,
+                        'downloaded_at' => $iso,
+                        'downloaded_at_br' => $br,
+                    ];
+                })->values()->toArray();
+            } else {
+                $data['certificate_downloads_summary'] = null;
+                $data['certificate_downloads'] = [];
+            }
+        } catch (\Throwable $e) {
+            $data['certificate_downloads_summary'] = null;
+            $data['certificate_downloads'] = [];
         }
 
         return response()->json($data);

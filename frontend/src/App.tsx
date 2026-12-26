@@ -142,6 +142,7 @@ const CertificateValidate = lazy(() => import("./pages/school/CertificateValidat
 const AdminCourseGrades = lazy(() => import("./pages/school/AdminCourseGrades"));
 const ContentAccessReport = lazy(() => import("./pages/reports/ContentAccessReport"));
 const LiveAttendanceReport = lazy(() => import("./pages/reports/LiveAttendanceReport"));
+const CertificateDownloadsReport = lazy(() => import("./pages/reports/CertificateDownloadsReport"));
 const MenusSite = lazy(() => import("./pages/site/MenusSite"));
 const PageCreate = lazy(() => import("./pages/site/PageCreate"));
 const PageEdit = lazy(() => import("./pages/site/PageEdit"));
@@ -913,6 +914,13 @@ const App = () => {
                 <AdminProtectedRoute>
                   <AppLayout>
                     <LiveAttendanceReport />
+                  </AppLayout>
+                </AdminProtectedRoute>
+              } />
+              <Route path="/admin/reports/certificate-downloads" element={
+                <AdminProtectedRoute>
+                  <AppLayout>
+                    <CertificateDownloadsReport />
                   </AppLayout>
                 </AdminProtectedRoute>
               } />

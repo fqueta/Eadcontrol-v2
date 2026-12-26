@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { useEnrollment } from '@/hooks/enrollments';
 import { useCertificateTemplateForEnrollment } from '@/hooks/certificates';
+import { certificatesService } from '@/services/certificatesService';
 import { Download, Printer } from 'lucide-react';
 import { generateCertificatePdf } from '@/lib/certificates/generateCertificatePdf';
 
@@ -67,6 +68,9 @@ export default function CertificateView() {
   // pt-BR: Ação para impressão via diálogo do navegador.
   // en-US: Action to print via browser print dialog.
   function handlePrint() {
+    if (id) {
+      certificatesService.trackDownload({ matricula_id: id, source: 'print' }).catch(() => {});
+    }
     window.print();
   }
 
@@ -80,6 +84,7 @@ export default function CertificateView() {
         studentName: placeholders.studentName || 'Aluno',
         courseTitle: placeholders.courseName || 'Curso',
         workloadLabel: placeholders.hours || '---',
+        source: 'certificate_view',
       });
     } catch (err) {
       console.error('Falha ao baixar PDF:', err);

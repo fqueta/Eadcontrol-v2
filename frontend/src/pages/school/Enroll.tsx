@@ -21,7 +21,8 @@ import {
   CheckCircle2,
   Trash2,
   RotateCcw,
-  AlertTriangle
+  AlertTriangle,
+  Award
 } from 'lucide-react';
 import { Combobox, useComboboxOptions } from '@/components/ui/combobox';
 import { useQuery, useMutation } from '@tanstack/react-query';
@@ -75,6 +76,7 @@ export default function Enroll() {
   const [courseSearch, setCourseSearch] = useState('');
   const [classSearch, setClassSearch] = useState('');
   const [selectedSituationId, setSelectedSituationId] = useState<string>('');
+  const [certificateFilter, setCertificateFilter] = useState<string>('');
 
   /**
    * situationsQuery
@@ -153,6 +155,7 @@ export default function Enroll() {
     setStudentFilter('');
     setSearch('');
     setSelectedSituationId('');
+    setCertificateFilter('');
     setPage(1);
   };
 
@@ -164,7 +167,8 @@ export default function Enroll() {
     id_turma: selectedClassId ? Number(selectedClassId) : undefined,
     student: studentFilter || undefined,
     situacao_id: selectedSituationId || undefined,
-  }), [page, perPage, debouncedSearch, selectedCourseId, selectedClassId, studentFilter, selectedSituationId]);
+    certificate_downloaded: certificateFilter || undefined,
+  }), [page, perPage, debouncedSearch, selectedCourseId, selectedClassId, studentFilter, selectedSituationId, certificateFilter]);
 
   const { data: enrollmentsResp, isLoading, isFetching, error, refetch } = useEnrollmentsList(listParams, {
     staleTime: 5 * 60 * 1000,
@@ -238,6 +242,9 @@ export default function Enroll() {
     if (selectedSituationId) parts.push(resolveSituationLabel(selectedSituationId));
     if (selectedCourseId) parts.push('Curso ativo');
     if (selectedClassId) parts.push('Turma ativa');
+    if (certificateFilter === 'yes') parts.push('Certificado: Já baixaram');
+    if (certificateFilter === 'student') parts.push('Certificado: Baixado pelo aluno');
+    if (certificateFilter === 'no') parts.push('Certificado: Não baixaram');
     if (studentFilter?.trim()) parts.push(`Aluno: ${studentFilter}`);
     return parts.length ? parts.join(' • ') : 'Nenhum filtro aplicado';
   };
@@ -262,6 +269,15 @@ export default function Enroll() {
           >
             <Trash2 className="h-3.5 w-3.5 mr-1" />
             Lixeira
+          </Button>
+          <Button 
+            variant="outline" 
+            size="sm"
+            onClick={() => navigate('/admin/reports/certificate-downloads')}
+            className="h-9 rounded-lg border-amber-200 font-bold px-3 hover:bg-amber-50 text-xs text-amber-700 hover:text-amber-800"
+          >
+            <Award className="h-3.5 w-3.5 mr-1" />
+            Auditoria Certificados
           </Button>
           <Button 
             variant="outline" 
@@ -317,7 +333,7 @@ export default function Enroll() {
                 <CardTitle className="text-xs font-black tracking-tight">Filtros Avançados</CardTitle>
                 <span className="text-[10px] font-medium text-muted-foreground/70 ml-2">({buildFiltersLegend()})</span>
               </div>
-              {(selectedSituationId || selectedCourseId || selectedClassId || studentFilter || search) && (
+              {(selectedSituationId || selectedCourseId || selectedClassId || certificateFilter || studentFilter || search) && (
                 <Button variant="ghost" size="sm" className="h-7 px-2.5 rounded-md font-bold text-[11px] text-red-500 hover:text-red-600 hover:bg-red-50 transition-all gap-1" onClick={clearFilters}>
                   <Eraser className="h-3 w-3" />
                   Limpar
@@ -326,7 +342,7 @@ export default function Enroll() {
             </div>
           </CardHeader>
           <CardContent className="px-4 py-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
               {/* Situação */}
               <div className="space-y-1">
                 <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground">Situação</Label>
@@ -377,6 +393,28 @@ export default function Enroll() {
                   disabled={classesQuery.isLoading}
                   className="h-9 rounded-lg border-slate-200 text-xs"
                 />
+              </div>
+
+              {/* Certificado */}
+              <div className="space-y-1">
+                <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground">Certificado</Label>
+                <Select
+                  value={certificateFilter || '__all__'}
+                  onValueChange={(v) => { setCertificateFilter(v === '__all__' ? '' : v); setPage(1); }}
+                >
+                  <SelectTrigger className="h-9 rounded-lg border-slate-200 font-bold text-xs">
+                    <div className="flex items-center gap-1.5 truncate">
+                      <Award className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                      <SelectValue placeholder="Todos" />
+                    </div>
+                  </SelectTrigger>
+                  <SelectContent className="rounded-xl border-slate-200 text-xs">
+                    <SelectItem value="__all__" className="font-bold text-xs">Todos</SelectItem>
+                    <SelectItem value="yes" className="font-bold text-xs">Já baixaram</SelectItem>
+                    <SelectItem value="student" className="font-bold text-xs">Baixado pelo aluno</SelectItem>
+                    <SelectItem value="no" className="font-bold text-xs">Não baixaram</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               {/* Aluno */}

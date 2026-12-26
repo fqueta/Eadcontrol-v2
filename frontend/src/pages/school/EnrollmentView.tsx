@@ -321,7 +321,9 @@ export default function EnrollmentView() {
         workloadLabel: (course as any)?.duracao
           ? `${(course as any).duracao} ${(course as any).unidade_duracao || 'horas'}`
           : '---',
+        source: 'admin_panel',
       });
+      queryClient.invalidateQueries({ queryKey: ['enrollments', 'detail', String(id)] });
       toast({ title: 'Sucesso', description: 'Certificado gerado com sucesso.' });
     } catch (err) {
       console.error(err);
@@ -863,6 +865,97 @@ export default function EnrollmentView() {
                             </Button>
                         </div>
                     </div>
+
+                    {/* Auditoria de Downloads do Certificado */}
+                    {(() => {
+                      const dlSummary = (enrollment as any)?.certificate_downloads_summary;
+                      const dlItems = Array.isArray((enrollment as any)?.certificate_downloads)
+                        ? (enrollment as any).certificate_downloads
+                        : [];
+                      const totalDl = Number(dlSummary?.total_downloads || 0);
+                      const sourceLabels: Record<string, string> = {
+                        student_portal: 'Portal do Aluno',
+                        certificate_view: 'Página do Certificado',
+                        admin_panel: 'Painel Admin',
+                        public_validation: 'Validação Pública (QR)',
+                        print: 'Impressão',
+                        generic_pdf: 'PDF Genérico',
+                      };
+                      const roleLabels: Record<string, string> = {
+                        student: 'Aluno',
+                        admin: 'Admin',
+                        public: 'QR Público',
+                      };
+                      return (
+                        <div className="mt-5 pt-4 border-t border-slate-200/70 dark:border-slate-800 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <History className="h-4 w-4 text-primary" />
+                              <h4 className="text-sm font-bold text-foreground">
+                                Auditoria de Downloads do Certificado
+                              </h4>
+                            </div>
+                            <Badge
+                              variant={totalDl > 0 ? 'default' : 'outline'}
+                              className={
+                                totalDl > 0
+                                  ? 'bg-emerald-500/15 text-emerald-700 border-emerald-500/30 font-bold text-[11px]'
+                                  : 'text-muted-foreground text-[11px]'
+                              }
+                            >
+                              {totalDl > 0 ? `Baixado ${totalDl} vez(es)` : 'Nenhum download registrado ainda'}
+                            </Badge>
+                          </div>
+
+                          {totalDl > 0 && dlSummary && (
+                            <div className="flex flex-wrap gap-2 text-[11px]">
+                              {dlSummary.first_downloaded_at_br && (
+                                <Badge variant="secondary" className="font-medium">
+                                  1º download: {dlSummary.first_downloaded_at_br}
+                                </Badge>
+                              )}
+                              {dlSummary.last_downloaded_at_br && (
+                                <Badge variant="secondary" className="font-medium">
+                                  Último: {dlSummary.last_downloaded_at_br}
+                                </Badge>
+                              )}
+                              <Badge variant="outline" className="font-medium">
+                                Aluno: {dlSummary.student_downloads || 0}x
+                              </Badge>
+                              <Badge variant="outline" className="font-medium">
+                                Admin: {dlSummary.admin_downloads || 0}x
+                              </Badge>
+                              <Badge variant="outline" className="font-medium">
+                                QR: {dlSummary.public_downloads || 0}x
+                              </Badge>
+                            </div>
+                          )}
+
+                          {dlItems.length > 0 && (
+                            <div className="divide-y rounded-lg border bg-background max-h-[220px] overflow-y-auto">
+                              {dlItems.map((dl: any) => (
+                                <div key={dl.id} className="px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="font-semibold text-foreground">{dl.actor_name || 'Sistema'}</span>
+                                    <Badge variant="outline" className="text-[10px] py-0">
+                                      {roleLabels[dl.actor_role] || dl.actor_role}
+                                    </Badge>
+                                    <span className="text-muted-foreground text-[11px]">
+                                      • {sourceLabels[dl.source] || dl.source}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground font-mono whitespace-nowrap">
+                                    <span>{dl.ip_address || '—'}</span>
+                                    {dl.device_type && <span>({dl.device_type})</span>}
+                                    <span className="font-sans font-semibold text-foreground/80">{dl.downloaded_at_br}</span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                 </CardContent>
               </Card>
 

@@ -316,6 +316,10 @@ Route::name('api.')->prefix('v1')->middleware([
         Route::post('certificates/backgrounds', [CertificatesController::class, 'storeBackground'])->name('certificates.backgrounds.store');
         Route::delete('certificates/backgrounds/{id}', [CertificatesController::class, 'destroyBackground'])->name('certificates.backgrounds.destroy');
         Route::post('certificates/generate/{enrollmentId}', [CertificatesController::class, 'generatePdf'])->name('certificates.generate');
+        Route::post('certificates/downloads/track', [CertificatesController::class, 'trackDownload'])->name('certificates.downloads.track');
+        Route::get('certificates/downloads', [CertificatesController::class, 'downloadsReport'])->name('certificates.downloads.index');
+        Route::get('certificates/downloads/enrollments', [CertificatesController::class, 'enrollmentsAudit'])->name('certificates.downloads.enrollments');
+        Route::get('certificates/downloads/enrollment/{enrollmentId}', [CertificatesController::class, 'enrollmentDownloads'])->name('certificates.downloads.byEnrollment');
         Route::get('tracking-events', [TrackingEventController::class, 'index'])->name('tracking-events.index');
         // Rota aninhada para cadastro de etapas de um funil específico
         Route::post('funnels/{id}/stages', [StageController::class, 'storeForFunnel'])->name('funnels.stages.store');

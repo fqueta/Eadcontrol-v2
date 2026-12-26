@@ -163,7 +163,16 @@ class AuthService {
       headers: this.getHeaders(true),
     });
 
-    return this.handleResponse<User>(response);
+    const data = await this.handleResponse<User & { menu?: MenuItemDTO[] }>(response);
+    if (Array.isArray(data?.menu) && data.menu.length > 0) {
+      localStorage.setItem('auth_menu', JSON.stringify(data.menu));
+    }
+    if (data && typeof data === 'object' && 'menu' in data) {
+      const { menu: _ignoredMenu, ...userOnly } = data;
+      localStorage.setItem('auth_user', JSON.stringify(userOnly));
+      return userOnly as User;
+    }
+    return data as User;
   }
 
   /**

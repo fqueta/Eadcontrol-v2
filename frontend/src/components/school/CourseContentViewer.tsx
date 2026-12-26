@@ -2344,6 +2344,7 @@ function htmlEquals(a: string, b: string): boolean {
         workloadLabel: (course as any)?.duracao
           ? `${(course as any).duracao} ${(course as any).unidade_duracao || 'hrs'}`
           : (courseTotalLabel || '---'),
+        source: 'student_portal',
       });
 
       toast({

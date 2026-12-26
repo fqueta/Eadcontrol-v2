@@ -5,6 +5,7 @@ namespace App\Http\Controllers\api;
 use App\Http\Controllers\Controller;
 use App\Models\Activity;
 use App\Models\CertificateBackground;
+use App\Models\CertificateDownload;
 use App\Models\CertificateModel;
 use App\Models\Matricula;
 use App\Models\Option;
@@ -14,20 +15,33 @@ use App\Services\Qlib;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 
 class CertificatesController extends Controller
 {
+    private const ALLOWED_DOWNLOAD_SOURCES = [
+        'student_portal',
+        'certificate_view',
+        'admin_panel',
+        'public_validation',
+        'print',
+        'generic_pdf',
+    ];
+
     /**
      * generatePdf
      * pt-BR: Gera o PDF do certificado para uma matrícula específica.
-     *        Carrega o modelo do banco, resolve placeholders e injeta QR Code.
+     *        Carrega o modelo do banco, resolve placeholders, injeta QR Code
+     *        e registra evento de auditoria em certificate_downloads.
      * en-US: Generates certificate PDF for a specific enrollment.
-     *        Loads template from DB, resolves placeholders and injects QR Code.
+     *        Loads template from DB, resolves placeholders, injects QR Code
+     *        and logs an audit event in certificate_downloads.
      */
-    public function generatePdf($matriculaId)
+    public function generatePdf(Request $request, $matriculaId, array $auditContext = [])
     {
         try {
             $matricula = Matricula::with(['student', 'course'])->find($matriculaId);
@@ -36,9 +50,9 @@ class CertificatesController extends Controller
                 return response()->json(['error' => 'Matrícula não encontrada'], 404);
             }
 
-            // Carrega o modelo (global ou da turma da matrícula) definido em Option
-            // EN: Loads the model (global or from the enrollment's class) defined in Option
-            $config = $this->resolveTemplateConfig($matricula);
+            // Carrega o modelo (convite, turma ou global) e metadados para auditoria
+            $templateMeta = $this->resolveTemplateMeta($matricula);
+            $config = $templateMeta['config'];
 
             $title = $config['title'] ?? 'Certificado de Conclusão';
             $showTitle = $config['showTitle'] ?? true;
@@ -209,7 +223,27 @@ class CertificatesController extends Controller
             $pdf = Pdf::loadHTML($html);
             $pdf->setPaper('A4', 'landscape');
 
-            return $pdf->stream('certificado_' . $matriculaId . '.pdf');
+            $pdfOutput = $pdf->output();
+
+            $this->recordDownload($request, $matricula, [
+                'template_meta' => $templateMeta,
+                'source' => $auditContext['source'] ?? $request->input('source'),
+                'actor_role' => $auditContext['actor_role'] ?? null,
+                'metadata' => [
+                    'student_name' => trim($studentName),
+                    'student_email' => $matricula->student->email ?? null,
+                    'course_name' => $courseName,
+                    'model_name' => $templateMeta['model_name'] ?? null,
+                    'start_date' => $startDate,
+                    'end_date' => $endDate,
+                    'completion_date' => $completionDate,
+                ],
+            ]);
+
+            return response($pdfOutput, 200, [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => 'inline; filename="certificado_' . $matriculaId . '.pdf"',
+            ]);
 
         } catch (\Exception $e) {
             Log::error('Erro ao gerar PDF: ' . $e->getMessage());
@@ -388,17 +422,16 @@ class CertificatesController extends Controller
     }
 
     /**
-     * resolveTemplateConfig
-     * pt-BR: Resolve a configuração do modelo de certificado para uma matrícula.
-     *        Prioridade: modelo vinculado ao convite da matrícula > modelo vinculado
-     *        à turma da matrícula > modelo global (id_turma NULL) > Option legada.
-     * en-US: Resolves certificate template config for an enrollment.
-     *        Priority: model bound to the enrollment invite > model bound to the
-     *        enrollment class > global model (id_turma NULL) > legacy Option.
+     * resolveTemplateMeta
+     * pt-BR: Resolve configuração e metadados (model_id, model_name, turma_id)
+     *        do modelo de certificado para uma matrícula.
+     *        Prioridade: modelo do convite > modelo da turma > modelo global > Option legada.
      */
-    protected function resolveTemplateConfig(Matricula $matricula): array
+    protected function resolveTemplateMeta(Matricula $matricula): array
     {
-        // 1. Verifica se a matrícula veio de um convite com modelo de certificado definido
+        $turmaId = (int) ($matricula->id_turma ?? 0);
+
+        // 1. Verifica se a matrícula veio de um convite com modelo de certificado (ou turma) definido
         $tags = $matricula->tag;
         if (is_string($tags)) {
             $decoded = json_decode($tags, true);
@@ -410,11 +443,20 @@ class CertificatesController extends Controller
                     $inviteToken = substr($tag, strlen('invite-token:'));
                     if ($inviteToken !== '') {
                         $invite = Post::query()->ofType('convites')->where('token', $inviteToken)->first();
-                        $certModelId = (int) (($invite->config ?? [])['certificate_model_id'] ?? 0);
+                        $inviteConfig = (array) ($invite->config ?? []);
+                        if ($turmaId <= 0) {
+                            $turmaId = (int) ($inviteConfig['id_turma'] ?? 0);
+                        }
+                        $certModelId = (int) ($inviteConfig['certificate_model_id'] ?? 0);
                         if ($certModelId > 0) {
                             $inviteModel = CertificateModel::where('id', $certModelId)->where('ativo', 's')->first();
                             if ($inviteModel && !empty($inviteModel->config)) {
-                                return (array) $inviteModel->config;
+                                return [
+                                    'config' => (array) $inviteModel->config,
+                                    'model_id' => (int) $inviteModel->id,
+                                    'model_name' => (string) $inviteModel->name,
+                                    'turma_id' => $turmaId,
+                                ];
                             }
                         }
                     }
@@ -424,22 +466,46 @@ class CertificatesController extends Controller
         }
 
         // 2. Modelo vinculado à turma da matrícula
-        $turmaId = (int) ($matricula->id_turma ?? 0);
-
         if ($turmaId > 0) {
             $model = CertificateModel::where('id_turma', $turmaId)->where('ativo', 's')->first();
             if ($model && !empty($model->config)) {
-                return (array) $model->config;
+                return [
+                    'config' => (array) $model->config,
+                    'model_id' => (int) $model->id,
+                    'model_name' => (string) $model->name,
+                    'turma_id' => $turmaId,
+                ];
             }
         }
 
+        // 3. Modelo global ativo
         $global = CertificateModel::whereNull('id_turma')->where('ativo', 's')->first();
         if ($global && !empty($global->config)) {
-            return (array) $global->config;
+            return [
+                'config' => (array) $global->config,
+                'model_id' => (int) $global->id,
+                'model_name' => (string) $global->name,
+                'turma_id' => $turmaId,
+            ];
         }
 
-        $model = Option::where('name', 'certificateTemplate')->first();
-        return $model ? (array) json_decode($model->value, true) : [];
+        // 4. Option legada
+        $legacy = Option::where('name', 'certificateTemplate')->first();
+        return [
+            'config' => $legacy ? (array) json_decode($legacy->value, true) : [],
+            'model_id' => null,
+            'model_name' => $legacy ? 'Modelo Padrão (Global)' : null,
+            'turma_id' => $turmaId,
+        ];
+    }
+
+    /**
+     * resolveTemplateConfig
+     * pt-BR: Resolve a configuração do modelo de certificado para uma matrícula.
+     */
+    protected function resolveTemplateConfig(Matricula $matricula): array
+    {
+        return $this->resolveTemplateMeta($matricula)['config'];
     }
 
     /**
@@ -782,7 +848,7 @@ class CertificatesController extends Controller
      * publicView
      * pt-BR: Permite visualizar o PDF do certificado publicamente se o hash for válido.
      */
-    public function publicView($enrollmentId, $hash)
+    public function publicView(Request $request, $enrollmentId, $hash)
     {
         try {
             $expectedHash = substr(hash_hmac('sha256', $enrollmentId, config('app.key')), 0, 16);
@@ -790,9 +856,724 @@ class CertificatesController extends Controller
                 return response()->json(['error' => 'Acesso não autorizado.'], 403);
             }
 
-            return $this->generatePdf($enrollmentId);
+            return $this->generatePdf($request, $enrollmentId, [
+                'source' => 'public_validation',
+                'actor_role' => 'public',
+            ]);
         } catch (\Exception $e) {
             return response()->json(['error' => 'Erro ao abrir certificado.'], 500);
         }
+    }
+
+    /**
+     * trackDownload
+     * pt-BR: Registra manualmente um evento de download/impressão (ex.: impressão via
+     *        navegador ou fallback jsPDF genérico).
+     */
+    public function trackDownload(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'matricula_id' => ['required', 'integer', 'exists:matriculas,id'],
+            'source' => ['nullable', 'string', 'in:' . implode(',', self::ALLOWED_DOWNLOAD_SOURCES)],
+        ]);
+        if ($validator->fails()) {
+            return response()->json([
+                'message' => 'Erro de validação',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $matricula = Matricula::with(['student', 'course'])->find($request->input('matricula_id'));
+        if (!$matricula) {
+            return response()->json(['error' => 'Matrícula não encontrada'], 404);
+        }
+
+        $user = $request->user();
+        if (!$user) {
+            return response()->json(['error' => 'Acesso negado'], 403);
+        }
+
+        // Clientes (permission_id == 7) só podem registrar eventos da própria matrícula
+        if ((int) ($user->permission_id ?? 0) === 7 && (string) $user->id !== (string) $matricula->id_cliente) {
+            return response()->json(['error' => 'Acesso negado'], 403);
+        }
+
+        $templateMeta = $this->resolveTemplateMeta($matricula);
+        $record = $this->recordDownload($request, $matricula, [
+            'template_meta' => $templateMeta,
+            'source' => $request->input('source'),
+            'metadata' => [
+                'student_name' => $matricula->student ? trim($matricula->student->name . ' ' . ($matricula->student->lastname ?? '')) : null,
+                'student_email' => $matricula->student->email ?? null,
+                'course_name' => $matricula->course->nome ?? null,
+                'model_name' => $templateMeta['model_name'] ?? null,
+            ],
+        ]);
+
+        return response()->json([
+            'recorded' => (bool) $record,
+            'id' => $record?->id,
+        ], 201);
+    }
+
+    /**
+     * downloadsReport
+     * pt-BR: Relatório paginado de todos os eventos individuais de download de certificados.
+     */
+    public function downloadsReport(Request $request)
+    {
+        if ($denied = $this->ensureAdminAccess($request)) {
+            return $denied;
+        }
+
+        $perPage = max(1, min((int) $request->input('per_page', 20), 100));
+
+        $query = DB::table('certificate_downloads as cd')
+            ->leftJoin('matriculas as m', 'cd.matricula_id', '=', 'm.id')
+            ->leftJoin('users as students', 'cd.student_id', '=', 'students.id')
+            ->leftJoin('users as actors', 'cd.downloaded_by_user_id', '=', 'actors.id')
+            ->leftJoin('cursos as c', 'cd.course_id', '=', 'c.id')
+            ->leftJoin('turmas as t', 'cd.turma_id', '=', 't.id')
+            ->leftJoin('certificate_models as cm', 'cd.certificate_model_id', '=', 'cm.id');
+
+        $courseId = $request->input('course_id', $request->input('id_curso'));
+        if (!empty($courseId)) {
+            $query->where('cd.course_id', (int) $courseId);
+        }
+
+        $turmaId = $request->input('turma_id', $request->input('id_turma'));
+        if (!empty($turmaId)) {
+            $query->where('cd.turma_id', (int) $turmaId);
+        }
+
+        $studentId = $request->input('student_id', $request->input('id_cliente'));
+        if (!empty($studentId)) {
+            $query->where('cd.student_id', (string) $studentId);
+        }
+
+        if ($request->filled('matricula_id')) {
+            $query->where('cd.matricula_id', (int) $request->input('matricula_id'));
+        }
+
+        if ($request->filled('actor_role') && in_array($request->input('actor_role'), ['student', 'admin', 'public'], true)) {
+            $query->where('cd.actor_role', $request->input('actor_role'));
+        }
+
+        if ($request->filled('source') && in_array($request->input('source'), self::ALLOWED_DOWNLOAD_SOURCES, true)) {
+            $query->where('cd.source', $request->input('source'));
+        }
+
+        [$startUtc, $endUtc] = $this->parseDateRangeUtc($request->input('date_from'), $request->input('date_to'));
+        if ($startUtc) {
+            $query->where('cd.downloaded_at', '>=', $startUtc);
+        }
+        if ($endUtc) {
+            $query->where('cd.downloaded_at', '<=', $endUtc);
+        }
+
+        if ($request->filled('search')) {
+            $term = trim((string) $request->input('search'));
+            if ($term !== '') {
+                $cleanId = ltrim($term, '#');
+                $query->where(function ($q) use ($term, $cleanId) {
+                    $q->where('students.name', 'like', "%{$term}%")
+                        ->orWhere('students.email', 'like', "%{$term}%")
+                        ->orWhere('students.cpf', 'like', "%{$term}%")
+                        ->orWhere('actors.name', 'like', "%{$term}%")
+                        ->orWhere('c.nome', 'like', "%{$term}%")
+                        ->orWhere('cd.ip_address', 'like', "%{$term}%");
+                    if (ctype_digit($cleanId)) {
+                        $q->orWhere('cd.matricula_id', (int) $cleanId);
+                    }
+                });
+            }
+        }
+
+        $summaryRow = (clone $query)->selectRaw("
+            COUNT(*) as total_downloads,
+            COUNT(DISTINCT cd.matricula_id) as unique_enrollments,
+            COUNT(DISTINCT cd.student_id) as unique_students,
+            SUM(CASE WHEN cd.actor_role = 'student' THEN 1 ELSE 0 END) as student_downloads,
+            SUM(CASE WHEN cd.actor_role = 'admin' THEN 1 ELSE 0 END) as admin_downloads,
+            SUM(CASE WHEN cd.actor_role = 'public' THEN 1 ELSE 0 END) as public_downloads,
+            MAX(cd.downloaded_at) as last_download_at
+        ")->first();
+
+        $lastFmt = $this->formatTimestampBr($summaryRow->last_download_at ?? null);
+
+        $paginator = $query->select([
+            'cd.id',
+            'cd.matricula_id',
+            'cd.student_id',
+            'cd.course_id',
+            'cd.turma_id',
+            'cd.certificate_model_id',
+            'cd.downloaded_by_user_id',
+            'cd.actor_role',
+            'cd.source',
+            'cd.ip_address',
+            'cd.user_agent',
+            'cd.device_type',
+            'cd.metadata',
+            'cd.downloaded_at',
+            'students.name as student_name',
+            'students.email as student_email',
+            'students.cpf as student_cpf',
+            'actors.name as actor_name',
+            'actors.email as actor_email',
+            'c.nome as course_name',
+            't.nome as turma_nome',
+            'cm.name as model_name',
+        ])
+            ->orderByDesc('cd.downloaded_at')
+            ->orderByDesc('cd.id')
+            ->paginate($perPage);
+
+        $items = collect($paginator->items())->map(function ($row) {
+            $meta = is_string($row->metadata) ? (json_decode($row->metadata, true) ?: []) : ((array) ($row->metadata ?? []));
+            $dtFmt = $this->formatTimestampBr($row->downloaded_at ?? null);
+
+            return [
+                'id' => (int) $row->id,
+                'matricula_id' => (int) $row->matricula_id,
+                'student_id' => $row->student_id,
+                'student_name' => $row->student_name ?: ($meta['student_name'] ?? 'Aluno'),
+                'student_email' => $row->student_email ?: ($meta['student_email'] ?? null),
+                'student_cpf' => $row->student_cpf ?? null,
+                'course_id' => $row->course_id ? (int) $row->course_id : null,
+                'course_name' => $row->course_name ?: ($meta['course_name'] ?? null),
+                'turma_id' => $row->turma_id ? (int) $row->turma_id : null,
+                'turma_nome' => $row->turma_nome ?? null,
+                'certificate_model_id' => $row->certificate_model_id ? (int) $row->certificate_model_id : null,
+                'model_name' => $row->model_name ?: ($meta['model_name'] ?? null),
+                'downloaded_by_user_id' => $row->downloaded_by_user_id,
+                'actor_name' => $row->actor_name ?: ($meta['actor_name'] ?? ($row->actor_role === 'public' ? 'Validação Pública (QR)' : 'Sistema')),
+                'actor_email' => $row->actor_email ?? null,
+                'actor_role' => $row->actor_role,
+                'source' => $row->source,
+                'ip_address' => $row->ip_address,
+                'user_agent' => $row->user_agent,
+                'device_type' => $row->device_type,
+                'metadata' => $meta,
+                'downloaded_at' => $dtFmt['iso'],
+                'downloaded_at_br' => $dtFmt['br'],
+            ];
+        })->values();
+
+        return response()->json([
+            'summary' => [
+                'total_downloads' => (int) ($summaryRow->total_downloads ?? 0),
+                'unique_enrollments' => (int) ($summaryRow->unique_enrollments ?? 0),
+                'unique_students' => (int) ($summaryRow->unique_students ?? 0),
+                'student_downloads' => (int) ($summaryRow->student_downloads ?? 0),
+                'admin_downloads' => (int) ($summaryRow->admin_downloads ?? 0),
+                'public_downloads' => (int) ($summaryRow->public_downloads ?? 0),
+                'last_download_at' => $lastFmt['iso'],
+                'last_download_at_br' => $lastFmt['br'],
+            ],
+            'data' => $items,
+            'current_page' => $paginator->currentPage(),
+            'last_page' => $paginator->lastPage(),
+            'per_page' => $paginator->perPage(),
+            'total' => $paginator->total(),
+        ]);
+    }
+
+    /**
+     * enrollmentsAudit
+     * pt-BR: Auditoria consolidada por matrícula/cliente mostrando quem já baixou
+     *        ou ainda não baixou o certificado, com progresso e contadores.
+     */
+    public function enrollmentsAudit(Request $request)
+    {
+        if ($denied = $this->ensureAdminAccess($request)) {
+            return $denied;
+        }
+
+        $perPage = max(1, min((int) $request->input('per_page', 20), 100));
+        $downloadedFilter = strtolower(trim((string) $request->input('downloaded', 'all')));
+        $includeInterested = filter_var($request->input('include_interested', false), FILTER_VALIDATE_BOOLEAN);
+        $orderBy = (string) $request->input('order_by', 'last_downloaded_at');
+        $order = strtolower((string) $request->input('order', 'desc')) === 'asc' ? 'asc' : 'desc';
+
+        [$startUtc, $endUtc] = $this->parseDateRangeUtc($request->input('date_from'), $request->input('date_to'));
+
+        $downloadsSub = DB::table('certificate_downloads')
+            ->selectRaw("
+                matricula_id,
+                COUNT(*) as downloads_count,
+                SUM(CASE WHEN actor_role = 'student' THEN 1 ELSE 0 END) as student_downloads_count,
+                SUM(CASE WHEN actor_role = 'admin' THEN 1 ELSE 0 END) as admin_downloads_count,
+                SUM(CASE WHEN actor_role = 'public' THEN 1 ELSE 0 END) as public_downloads_count,
+                MIN(downloaded_at) as first_downloaded_at,
+                MAX(downloaded_at) as last_downloaded_at
+            ");
+
+        if ($startUtc) {
+            $downloadsSub->where('downloaded_at', '>=', $startUtc);
+        }
+        if ($endUtc) {
+            $downloadsSub->where('downloaded_at', '<=', $endUtc);
+        }
+        $downloadsSub->groupBy('matricula_id');
+
+        $baseQuery = DB::table('matriculas as m')
+            ->join('cursos as c', 'm.id_curso', '=', 'c.id')
+            ->leftJoin('turmas as t', 'm.id_turma', '=', 't.id')
+            ->leftJoin('users as u', 'm.id_cliente', '=', 'u.id')
+            ->leftJoin('posts as p', 'm.situacao_id', '=', 'p.ID')
+            ->leftJoinSub($downloadsSub, 'cd', function ($join) {
+                $join->on('m.id', '=', 'cd.matricula_id');
+            })
+            ->where(function ($q) {
+                $q->whereNull('m.excluido')->orWhere('m.excluido', '!=', 's');
+            })
+            ->where(function ($q) {
+                $q->whereNull('m.deletado')->orWhere('m.deletado', '!=', 's');
+            });
+
+        if ($request->filled('situacao_id')) {
+            $baseQuery->where('m.situacao_id', (int) $request->input('situacao_id'));
+        } elseif (!$includeInterested) {
+            $baseQuery->where(function ($q) {
+                $q->whereNull('p.post_name')->orWhere('p.post_name', '!=', 'int');
+            });
+        }
+
+        $courseId = $request->input('course_id', $request->input('id_curso'));
+        if (!empty($courseId)) {
+            $baseQuery->where('m.id_curso', (int) $courseId);
+        }
+
+        $turmaId = $request->input('turma_id', $request->input('id_turma'));
+        if (!empty($turmaId)) {
+            $baseQuery->where('m.id_turma', (int) $turmaId);
+        }
+
+        $studentId = $request->input('student_id', $request->input('id_cliente'));
+        if (!empty($studentId)) {
+            $baseQuery->where('m.id_cliente', (string) $studentId);
+        }
+
+        if ($request->filled('search')) {
+            $term = trim((string) $request->input('search'));
+            if ($term !== '') {
+                $cleanId = ltrim($term, '#');
+                $baseQuery->where(function ($q) use ($term, $cleanId) {
+                    $q->where('u.name', 'like', "%{$term}%")
+                        ->orWhere('u.email', 'like', "%{$term}%")
+                        ->orWhere('u.cpf', 'like', "%{$term}%")
+                        ->orWhere('c.nome', 'like', "%{$term}%");
+                    if (ctype_digit($cleanId)) {
+                        $q->orWhere('m.id', (int) $cleanId);
+                    }
+                });
+            }
+        }
+
+        $summaryRow = (clone $baseQuery)->selectRaw("
+            COUNT(*) as total_enrollments,
+            SUM(CASE WHEN COALESCE(cd.downloads_count, 0) > 0 THEN 1 ELSE 0 END) as downloaded_enrollments,
+            SUM(CASE WHEN COALESCE(cd.student_downloads_count, 0) > 0 THEN 1 ELSE 0 END) as student_downloaded_enrollments,
+            SUM(CASE WHEN COALESCE(cd.downloads_count, 0) = 0 THEN 1 ELSE 0 END) as not_downloaded_enrollments,
+            COUNT(DISTINCT CASE WHEN COALESCE(cd.downloads_count, 0) > 0 THEN m.id_cliente END) as unique_clients_downloaded,
+            COALESCE(SUM(cd.downloads_count), 0) as total_downloads,
+            COALESCE(SUM(cd.student_downloads_count), 0) as student_downloads,
+            COALESCE(SUM(cd.admin_downloads_count), 0) as admin_downloads,
+            COALESCE(SUM(cd.public_downloads_count), 0) as public_downloads
+        ")->first();
+
+        $totalEnrollments = (int) ($summaryRow->total_enrollments ?? 0);
+        $downloadedEnrollments = (int) ($summaryRow->downloaded_enrollments ?? 0);
+
+        $listQuery = clone $baseQuery;
+        if ($downloadedFilter === 'yes') {
+            $listQuery->whereRaw('COALESCE(cd.downloads_count, 0) > 0');
+        } elseif ($downloadedFilter === 'no') {
+            $listQuery->whereRaw('COALESCE(cd.downloads_count, 0) = 0');
+        } elseif ($downloadedFilter === 'student') {
+            $listQuery->whereRaw('COALESCE(cd.student_downloads_count, 0) > 0');
+        }
+
+        if ($orderBy === 'downloads_count') {
+            $listQuery->orderByRaw("COALESCE(cd.downloads_count, 0) {$order}")->orderByDesc('m.id');
+        } elseif ($orderBy === 'student_name') {
+            $listQuery->orderBy('u.name', $order)->orderByDesc('m.id');
+        } elseif ($orderBy === 'id') {
+            $listQuery->orderBy('m.id', $order);
+        } else {
+            // last_downloaded_at (nulos por último)
+            $listQuery->orderByRaw('cd.last_downloaded_at IS NULL ASC')
+                ->orderBy('cd.last_downloaded_at', $order)
+                ->orderByDesc('m.id');
+        }
+
+        $paginator = $listQuery->select([
+            'm.id as matricula_id',
+            'm.id_cliente',
+            'm.id_curso',
+            'm.id_turma',
+            'u.name as student_name',
+            'u.email as student_email',
+            'u.cpf as student_cpf',
+            'u.celular as student_phone',
+            'c.nome as course_name',
+            'c.modulos as course_modulos',
+            't.nome as turma_nome',
+            'p.post_title as situacao',
+            DB::raw('COALESCE(cd.downloads_count, 0) as downloads_count'),
+            DB::raw('COALESCE(cd.student_downloads_count, 0) as student_downloads_count'),
+            DB::raw('COALESCE(cd.admin_downloads_count, 0) as admin_downloads_count'),
+            DB::raw('COALESCE(cd.public_downloads_count, 0) as public_downloads_count'),
+            'cd.first_downloaded_at',
+            'cd.last_downloaded_at',
+        ])->paginate($perPage);
+
+        $rows = collect($paginator->items());
+        $pageMatriculaIds = $rows->pluck('matricula_id')->map(fn ($id) => (int) $id)->all();
+
+        // Carrega todo o progresso concluído da página em uma única consulta (sem N+1)
+        $completedMap = [];
+        if (!empty($pageMatriculaIds)) {
+            $progressRows = DB::table('activity_progress')
+                ->whereIn('id_matricula', $pageMatriculaIds)
+                ->where('completed', 1)
+                ->get(['id_matricula', 'activity_id']);
+
+            foreach ($progressRows as $pr) {
+                $completedMap[(int) $pr->id_matricula][(int) $pr->activity_id] = true;
+            }
+        }
+
+        $items = $rows->map(function ($row) use ($completedMap) {
+            $mid = (int) $row->matricula_id;
+            $activityIds = $this->extractCourseActivityIds($row->course_modulos);
+            $totalActs = count($activityIds);
+            $progresso = 0;
+            if ($totalActs > 0) {
+                $doneCount = 0;
+                $matCompleted = $completedMap[$mid] ?? [];
+                foreach ($activityIds as $aid) {
+                    if (isset($matCompleted[$aid])) {
+                        $doneCount++;
+                    }
+                }
+                $progresso = (int) round(($doneCount / $totalActs) * 100);
+            }
+
+            $firstFmt = $this->formatTimestampBr($row->first_downloaded_at ?? null);
+            $lastFmt = $this->formatTimestampBr($row->last_downloaded_at ?? null);
+            $downloadsCount = (int) ($row->downloads_count ?? 0);
+
+            return [
+                'matricula_id' => $mid,
+                'id_cliente' => $row->id_cliente,
+                'student_name' => $row->student_name ?: 'Aluno não identificado',
+                'student_email' => $row->student_email ?? null,
+                'student_cpf' => $row->student_cpf ?? null,
+                'student_phone' => $row->student_phone ?? null,
+                'id_curso' => (int) $row->id_curso,
+                'course_name' => $row->course_name ?? null,
+                'id_turma' => (int) ($row->id_turma ?? 0),
+                'turma_nome' => $row->turma_nome ?? null,
+                'situacao' => $row->situacao ?? null,
+                'progresso' => $progresso,
+                'certificate_downloaded' => $downloadsCount > 0,
+                'downloads_count' => $downloadsCount,
+                'student_downloads_count' => (int) ($row->student_downloads_count ?? 0),
+                'admin_downloads_count' => (int) ($row->admin_downloads_count ?? 0),
+                'public_downloads_count' => (int) ($row->public_downloads_count ?? 0),
+                'first_downloaded_at' => $firstFmt['iso'],
+                'first_downloaded_at_br' => $firstFmt['br'],
+                'last_downloaded_at' => $lastFmt['iso'],
+                'last_downloaded_at_br' => $lastFmt['br'],
+            ];
+        })->values();
+
+        return response()->json([
+            'summary' => [
+                'total_enrollments' => $totalEnrollments,
+                'downloaded_enrollments' => $downloadedEnrollments,
+                'student_downloaded_enrollments' => (int) ($summaryRow->student_downloaded_enrollments ?? 0),
+                'not_downloaded_enrollments' => (int) ($summaryRow->not_downloaded_enrollments ?? 0),
+                'unique_clients_downloaded' => (int) ($summaryRow->unique_clients_downloaded ?? 0),
+                'total_downloads' => (int) ($summaryRow->total_downloads ?? 0),
+                'student_downloads' => (int) ($summaryRow->student_downloads ?? 0),
+                'admin_downloads' => (int) ($summaryRow->admin_downloads ?? 0),
+                'public_downloads' => (int) ($summaryRow->public_downloads ?? 0),
+                'download_rate_percent' => $totalEnrollments > 0
+                    ? round(($downloadedEnrollments / $totalEnrollments) * 100, 1)
+                    : 0.0,
+            ],
+            'data' => $items,
+            'current_page' => $paginator->currentPage(),
+            'last_page' => $paginator->lastPage(),
+            'per_page' => $paginator->perPage(),
+            'total' => $paginator->total(),
+        ]);
+    }
+
+    /**
+     * enrollmentDownloads
+     * pt-BR: Histórico de downloads (até 100 eventos mais recentes) de uma matrícula.
+     */
+    public function enrollmentDownloads(Request $request, $enrollmentId)
+    {
+        if ($denied = $this->ensureAdminAccess($request)) {
+            return $denied;
+        }
+
+        $mid = (int) $enrollmentId;
+
+        $summaryRow = DB::table('certificate_downloads')
+            ->where('matricula_id', $mid)
+            ->selectRaw("
+                COUNT(*) as total_downloads,
+                SUM(CASE WHEN actor_role = 'student' THEN 1 ELSE 0 END) as student_downloads,
+                SUM(CASE WHEN actor_role = 'admin' THEN 1 ELSE 0 END) as admin_downloads,
+                SUM(CASE WHEN actor_role = 'public' THEN 1 ELSE 0 END) as public_downloads,
+                MIN(downloaded_at) as first_downloaded_at,
+                MAX(downloaded_at) as last_downloaded_at
+            ")->first();
+
+        $firstFmt = $this->formatTimestampBr($summaryRow->first_downloaded_at ?? null);
+        $lastFmt = $this->formatTimestampBr($summaryRow->last_downloaded_at ?? null);
+        $total = (int) ($summaryRow->total_downloads ?? 0);
+
+        $rows = DB::table('certificate_downloads as cd')
+            ->leftJoin('users as actors', 'cd.downloaded_by_user_id', '=', 'actors.id')
+            ->leftJoin('certificate_models as cm', 'cd.certificate_model_id', '=', 'cm.id')
+            ->where('cd.matricula_id', $mid)
+            ->select([
+                'cd.id',
+                'cd.matricula_id',
+                'cd.student_id',
+                'cd.course_id',
+                'cd.turma_id',
+                'cd.certificate_model_id',
+                'cd.downloaded_by_user_id',
+                'cd.actor_role',
+                'cd.source',
+                'cd.ip_address',
+                'cd.user_agent',
+                'cd.device_type',
+                'cd.metadata',
+                'cd.downloaded_at',
+                'actors.name as actor_name',
+                'actors.email as actor_email',
+                'cm.name as model_name',
+            ])
+            ->orderByDesc('cd.downloaded_at')
+            ->orderByDesc('cd.id')
+            ->limit(100)
+            ->get();
+
+        $data = $rows->map(function ($row) {
+            $meta = is_string($row->metadata) ? (json_decode($row->metadata, true) ?: []) : ((array) ($row->metadata ?? []));
+            $dtFmt = $this->formatTimestampBr($row->downloaded_at ?? null);
+
+            return [
+                'id' => (int) $row->id,
+                'matricula_id' => (int) $row->matricula_id,
+                'actor_role' => $row->actor_role,
+                'actor_name' => $row->actor_name ?: ($meta['actor_name'] ?? ($row->actor_role === 'public' ? 'Validação Pública (QR)' : 'Sistema')),
+                'actor_email' => $row->actor_email ?? null,
+                'source' => $row->source,
+                'model_name' => $row->model_name ?: ($meta['model_name'] ?? null),
+                'ip_address' => $row->ip_address,
+                'device_type' => $row->device_type,
+                'metadata' => $meta,
+                'downloaded_at' => $dtFmt['iso'],
+                'downloaded_at_br' => $dtFmt['br'],
+            ];
+        })->values();
+
+        return response()->json([
+            'enrollment_id' => $mid,
+            'summary' => [
+                'downloaded' => $total > 0,
+                'total_downloads' => $total,
+                'student_downloads' => (int) ($summaryRow->student_downloads ?? 0),
+                'admin_downloads' => (int) ($summaryRow->admin_downloads ?? 0),
+                'public_downloads' => (int) ($summaryRow->public_downloads ?? 0),
+                'first_downloaded_at' => $firstFmt['iso'],
+                'first_downloaded_at_br' => $firstFmt['br'],
+                'last_downloaded_at' => $lastFmt['iso'],
+                'last_downloaded_at_br' => $lastFmt['br'],
+            ],
+            'data' => $data,
+        ]);
+    }
+
+    /**
+     * recordDownload
+     * pt-BR: Persiste um registro de auditoria em certificate_downloads sem interromper
+     *        a resposta principal caso ocorra alguma falha inesperada.
+     */
+    protected function recordDownload(Request $request, Matricula $matricula, array $context = []): ?CertificateDownload
+    {
+        try {
+            if (!Schema::hasTable('certificate_downloads')) {
+                return null;
+            }
+
+            $actor = $request->user();
+            $explicitRole = $context['actor_role'] ?? null;
+
+            if ($explicitRole === 'public' || !$actor) {
+                $actorRole = 'public';
+            } elseif ((string) $actor->id === (string) $matricula->id_cliente || (int) ($actor->permission_id ?? 0) === 7) {
+                $actorRole = 'student';
+            } else {
+                $actorRole = 'admin';
+            }
+
+            $rawSource = is_string($context['source'] ?? null) ? trim($context['source']) : '';
+            if (!in_array($rawSource, self::ALLOWED_DOWNLOAD_SOURCES, true)) {
+                $rawSource = match ($actorRole) {
+                    'admin' => 'admin_panel',
+                    'public' => 'public_validation',
+                    default => 'student_portal',
+                };
+            }
+
+            $ip = $request->header('CF-Connecting-IP');
+            if (!$ip) {
+                $forwarded = (string) $request->header('X-Forwarded-For', '');
+                if ($forwarded !== '') {
+                    $ip = trim(explode(',', $forwarded)[0]);
+                }
+            }
+            if (!$ip) {
+                $ip = (string) $request->ip();
+            }
+            $ip = $ip !== '' ? substr($ip, 0, 45) : null;
+
+            $userAgent = substr((string) $request->userAgent(), 0, 1000) ?: null;
+            $templateMeta = $context['template_meta'] ?? [];
+            $turmaId = (int) ($templateMeta['turma_id'] ?? $matricula->id_turma ?? 0);
+
+            $metadata = array_filter(array_merge(
+                (array) ($context['metadata'] ?? []),
+                [
+                    'actor_name' => $actor ? $actor->name : null,
+                ]
+            ), fn ($v) => $v !== null && $v !== '');
+
+            return CertificateDownload::create([
+                'matricula_id' => (int) $matricula->id,
+                'student_id' => $matricula->id_cliente ? (string) $matricula->id_cliente : null,
+                'course_id' => $matricula->id_curso ? (int) $matricula->id_curso : null,
+                'turma_id' => $turmaId > 0 ? $turmaId : null,
+                'certificate_model_id' => $templateMeta['model_id'] ?? null,
+                'downloaded_by_user_id' => $actor ? (string) $actor->id : null,
+                'actor_role' => $actorRole,
+                'source' => $rawSource,
+                'ip_address' => $ip,
+                'user_agent' => $userAgent,
+                'device_type' => $this->detectDeviceType($userAgent),
+                'metadata' => !empty($metadata) ? $metadata : null,
+                'downloaded_at' => now(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Falha ao registrar auditoria de download de certificado: ' . $e->getMessage(), [
+                'matricula_id' => $matricula->id ?? null,
+            ]);
+            return null;
+        }
+    }
+
+    protected function ensureAdminAccess(Request $request)
+    {
+        $user = $request->user();
+        if (!$user || (int) ($user->permission_id ?? 7) >= 7) {
+            return response()->json(['error' => 'Acesso negado'], 403);
+        }
+        return null;
+    }
+
+    protected function detectDeviceType(?string $userAgent): ?string
+    {
+        if (!$userAgent) {
+            return null;
+        }
+        $ua = strtolower($userAgent);
+        if (preg_match('/bot|crawl|spider|slurp|facebookexternalhit|whatsapp|telegram|preview|curl|wget/', $ua)) {
+            return 'bot';
+        }
+        if (preg_match('/ipad|tablet|kindle|playbook|silk/', $ua)) {
+            return 'tablet';
+        }
+        if (preg_match('/mobile|android|iphone|ipod|blackberry|opera mini|iemobile/', $ua)) {
+            return 'mobile';
+        }
+        return 'desktop';
+    }
+
+    protected function parseDateRangeUtc(?string $dateFrom, ?string $dateTo): array
+    {
+        $startUtc = null;
+        $endUtc = null;
+        try {
+            if (!empty($dateFrom)) {
+                $startUtc = Carbon::parse($dateFrom, 'America/Sao_Paulo')->startOfDay()->setTimezone('UTC')->toDateTimeString();
+            }
+        } catch (\Throwable $e) {
+            $startUtc = null;
+        }
+        try {
+            if (!empty($dateTo)) {
+                $endUtc = Carbon::parse($dateTo, 'America/Sao_Paulo')->endOfDay()->setTimezone('UTC')->toDateTimeString();
+            }
+        } catch (\Throwable $e) {
+            $endUtc = null;
+        }
+        return [$startUtc, $endUtc];
+    }
+
+    protected function formatTimestampBr($raw): array
+    {
+        if (empty($raw)) {
+            return ['iso' => null, 'br' => null];
+        }
+        try {
+            $dt = Carbon::parse((string) $raw, 'UTC')->setTimezone('America/Sao_Paulo');
+            return [
+                'iso' => $dt->toIso8601String(),
+                'br' => $dt->format('d/m/Y H:i'),
+            ];
+        } catch (\Throwable $e) {
+            return ['iso' => null, 'br' => null];
+        }
+    }
+
+    protected function extractCourseActivityIds($rawModules): array
+    {
+        $mods = is_string($rawModules) ? json_decode($rawModules, true) : $rawModules;
+        if (!is_array($mods)) {
+            return [];
+        }
+        $activityIds = [];
+        foreach ($mods as $module) {
+            if (!is_array($module)) {
+                continue;
+            }
+            if (isset($module['atividades']) && is_array($module['atividades'])) {
+                foreach ($module['atividades'] as $act) {
+                    $raw = is_array($act) ? ($act['activity_id'] ?? $act['id'] ?? null) : null;
+                    if (is_numeric($raw)) {
+                        $activityIds[] = (int) $raw;
+                    }
+                }
+            }
+            if (isset($module['aviao']) && is_array($module['aviao'])) {
+                foreach ($module['aviao'] as $aid) {
+                    if (is_numeric($aid)) {
+                        $activityIds[] = (int) $aid;
+                    }
+                }
+            }
+        }
+        return array_values(array_unique($activityIds));
     }
 }

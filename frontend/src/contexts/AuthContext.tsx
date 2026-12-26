@@ -177,7 +177,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const refreshUser = async (): Promise<void> => {
     try {
       const user = await authService.getCurrentUser();
-      setState((prev) => ({ ...prev, user }));
+      const freshMenu = authService.getStoredMenu() || [];
+      setState((prev) => ({
+        ...prev,
+        user,
+        menu: freshMenu.length > 0 ? freshMenu : prev.menu,
+      }));
     } catch (error) {
       const status = (error as any)?.status;
       console.error('Erro ao atualizar dados do usuário:', error);
@@ -199,7 +204,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
     try {
       // Buscar dados atualizados do usuário (sem saldo de pontos)
       const user = await authService.getCurrentUser();
-      setState((prev) => ({ ...prev, user }));
+      const freshMenu = authService.getStoredMenu() || [];
+      setState((prev) => ({
+        ...prev,
+        user,
+        menu: freshMenu.length > 0 ? freshMenu : prev.menu,
+      }));
     } catch (error) {
       console.error('Erro geral na sincronização de dados:', error);
     }
@@ -313,7 +323,14 @@ export function AuthProvider({ children }: AuthProviderProps) {
         try {
           const freshUser = await authService.getCurrentUser();
           const freshForce = freshUser?.force_password_change ?? storedForce;
-          updateAuthState(freshUser, storedToken, storedPermissions, storedMenu, freshForce);
+          const freshMenu = authService.getStoredMenu() || [];
+          updateAuthState(
+            freshUser,
+            storedToken,
+            storedPermissions,
+            freshMenu.length > 0 ? freshMenu : storedMenu,
+            freshForce
+          );
           
           // Sincronizar dados após validação bem-sucedida da sessão
           await syncUserData();

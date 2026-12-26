@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQueryClient, useQuery } from '@tanstack/react-query';
 // HMR Force Update: Refreshing editor components
 import { Button } from '@/components/ui/button';
@@ -21,7 +22,7 @@ import { turmasService } from '@/services/turmasService';
 import { Combobox, useComboboxOptions } from '@/components/ui/combobox';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { MediaLibraryModal } from '@/components/media/MediaLibraryModal';
-import { ImagePlus, Save, Layout, Edit3, Eye, QrCode, Plus, Trash2, Layers, Loader2, GraduationCap, Check, X } from 'lucide-react';
+import { ImagePlus, Save, Layout, Edit3, Eye, QrCode, Plus, Trash2, Layers, Loader2, GraduationCap, Check, X, History } from 'lucide-react';
 import { RichTextEditor } from '@/components/ui/RichTextEditor';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -39,6 +40,7 @@ import { Badge } from '@/components/ui/badge';
  *        each one optionally bound to a class (turma).
  */
 export default function CertificateTemplate() {
+  const navigate = useNavigate();
   const { toast } = useToast();
   const { data: backendTemplate } = useCertificateTemplate({
     refetchOnMount: 'always',
@@ -367,7 +369,15 @@ export default function CertificateTemplate() {
             Crie modelos globais ou vinculados a uma turma. A matrícula usará o modelo da sua turma.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            className="gap-2 shadow-sm px-4"
+            onClick={() => navigate('/admin/reports/certificate-downloads')}
+          >
+            <History className="h-4 w-4" />
+            Auditoria de Downloads
+          </Button>
           {!isGlobal && selectedModel && (
             <Button variant="destructive" className="gap-2 shadow-sm px-4" onClick={() => setIsDeleteOpen(true)}>
               <Trash2 className="h-4 w-4" />
