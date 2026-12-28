@@ -22,8 +22,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->trustProxies(at: '*');
         $middleware->encryptCookies(except: ['appearance', 'sidebar_state']);
 
-        // Registra HandleCors globalmente para garantir cabeçalhos em quaisquer respostas (inclui erros)
+        // Registra TrustProxies e HandleCors globalmente para resolver IP real e garantir cabeçalhos em erros
         $middleware->use([
+            \Illuminate\Http\Middleware\TrustProxies::class,
             \Illuminate\Http\Middleware\HandleCors::class,
         ]);
 

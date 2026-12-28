@@ -74,13 +74,13 @@ Route::name('api.')->prefix('v1')->middleware([
         ->name('users.impersonate');
 
     Route::post('/login', [AuthController::class, 'login'])
-        ->middleware('throttle:10,1')
+        ->middleware('throttle:auth-login')
         ->name('login');
     Route::post('user/validate-token', [UserController::class, 'validateToken'])
-        ->middleware('throttle:60,1')
+        ->middleware('throttle:auth-validate-token')
         ->name('user.validate-token.post');
     Route::get('user/validate-token/{token}', [UserController::class, 'validateToken'])
-        ->middleware('throttle:60,1')
+        ->middleware('throttle:auth-validate-token')
         ->name('user.validate-token');
 
     // Mapeamento para configuração do reCAPTCHA
@@ -90,17 +90,17 @@ Route::name('api.')->prefix('v1')->middleware([
     Route::get('register', [RegisteredUserController::class, 'create'])
         ->name('register');
     Route::post('register', [RegisterController::class, 'store'])
-        ->middleware('throttle:10,1');
+        ->middleware('throttle:auth-register');
     Route::get('forgot-password', [PasswordResetLinkController::class, 'create'])
         ->name('password.request');
 
     Route::post('forgot-password', [PasswordResetLinkController::class, 'store'])
-        ->middleware('throttle:10,1')
+        ->middleware('throttle:auth-password')
         ->name('password.email');
     // Reset de senha via API (POST)
     // EN: Password reset endpoint for API clients (expects JSON)
     Route::post('reset-password', [\App\Http\Controllers\Auth\NewPasswordController::class, 'store'])
-        ->middleware('throttle:10,1')
+        ->middleware('throttle:auth-password')
         ->name('password.store');
     // Rotas de Checkout Público
     Route::get('public/checkout/course/{id}', [\App\Http\Controllers\api\CheckoutController::class, 'getCourse'])->name('public.checkout.course');
@@ -116,7 +116,7 @@ Route::name('api.')->prefix('v1')->middleware([
     // Envio de e-mail de boas-vindas (público)
     // EN: Public endpoint to send welcome email via Brevo channel
     Route::post('emails/welcome', [EmailController::class, 'sendWelcome'])
-        ->middleware('throttle:10,1')
+        ->middleware('throttle:public-welcome-email')
         ->name('emails.welcome');
     
 

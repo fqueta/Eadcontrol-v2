@@ -115,24 +115,24 @@ Route::name('api.')->prefix('api/v1')->middleware([
     })->where('any', '.*');
 
     Route::post('/login', [AuthController::class, 'login'])
-        ->middleware('throttle:10,1')
+        ->middleware('throttle:auth-login')
         ->name('api.login');
     Route::post('user/validate-token', [UserController::class, 'validateToken'])
-        ->middleware('throttle:60,1')
+        ->middleware('throttle:auth-validate-token')
         ->name('user.validate-token.post');
     Route::get('user/validate-token/{token}', [UserController::class, 'validateToken'])
-        ->middleware('throttle:60,1')
+        ->middleware('throttle:auth-validate-token')
         ->name('user.validate-token');
 
     Route::get('register', [RegisteredUserController::class, 'create'])
         ->name('register');
     Route::post('register', [RegisterController::class, 'store'])
-        ->middleware('throttle:10,1');
+        ->middleware('throttle:auth-register');
     Route::get('forgot-password', [PasswordResetLinkController::class, 'create'])
         ->name('password.request');
 
     Route::post('forgot-password', [PasswordResetLinkController::class, 'store'])
-        ->middleware('throttle:10,1')
+        ->middleware('throttle:auth-password')
         ->name('password.email');
 
     // Cursos públicos sem autenticação (PT/EN)
@@ -164,7 +164,7 @@ Route::name('api.')->prefix('api/v1')->middleware([
         Route::get('courses', [CursoController::class, 'publicIndex'])->name('public.courses.index');
         Route::get('cursos', [CursoController::class, 'publicIndex'])->name('public.cursos.index');
         Route::get('course-display-config', [\App\Http\Controllers\api\CourseDisplayConfigController::class, 'index'])
-            ->middleware('throttle:60,1')
+            ->middleware('throttle:public-display-config')
             ->name('public.courses.display-config');
         Route::get('courses/by-id/{id}', [CursoController::class, 'publicShowById'])->name('public.courses.showById');
         Route::get('cursos/by-id/{id}', [CursoController::class, 'publicShowById'])->name('public.cursos.showById');
@@ -174,20 +174,20 @@ Route::name('api.')->prefix('api/v1')->middleware([
         // POST /api/v1/public/form-token → gerar token
         Route::post('form-token', [PublicFormTokenController::class, 'generate'])
             ->name('public.form-token')
-            ->middleware('throttle:30,1');
+            ->middleware('throttle:public-form-token');
         // Permite POST sem body, obtendo `form` pelo parâmetro de rota
         // Allows POST without body by reading `form` from route parameter
         Route::post('form-token/{form}', [PublicFormTokenController::class, 'generate'])
             ->name('public.form-token.with-param')
-            ->middleware('throttle:30,1');
+            ->middleware('throttle:public-form-token');
         // POST /api/v1/public/form-token/validate → validar token
         Route::post('form-token/validate', [PublicFormTokenController::class, 'validate'])
             ->name('public.form-token.validate')
-            ->middleware('throttle:60,1');
+            ->middleware('throttle:public-form-token');
         // Endpoint público: expõe somente branding e identidade institucional
         Route::get('options/branding', [OptionController::class, 'publicBranding'])
             ->name('options.public.branding')
-            ->middleware('throttle:60,1');
+            ->middleware('throttle:public-branding');
         
         // Dynamic metadata crawler preview for social sharing crawlers/bots
         Route::get('crawler-preview', [OptionController::class, 'crawlerPreview'])
@@ -832,10 +832,10 @@ Route::name('api.')->prefix('api/v1')->middleware([
 
     // ─── Documentação OpenAPI 3.1.0 & Explorador HTML ─────────────────────
     Route::get('openapi.json', [\App\Http\Controllers\api\ApiDocsController::class, 'spec'])
-        ->middleware('throttle:60,1')
+        ->middleware('throttle:api-docs')
         ->name('docs.openapi');
     Route::get('docs', [\App\Http\Controllers\api\ApiDocsController::class, 'html'])
-        ->middleware('throttle:60,1')
+        ->middleware('throttle:api-docs')
         ->name('docs.html');
 
     // ─── API Externa (autenticada via X-API-Key / Bearer ead_live_...) ────

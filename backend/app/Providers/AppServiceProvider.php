@@ -52,5 +52,43 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('public-form-token-ip', function (Request $request) {
             return Limit::perMinute(30)->by($request->ip());
         });
+
+        // Dedicated per-endpoint rate limiters keyed by endpoint + host + real client IP
+        RateLimiter::for('auth-login', function (Request $request) {
+            $email = strtolower(trim((string) $request->input('email', '')));
+            return Limit::perMinute(20)->by('login|' . $request->getHost() . '|' . $email . '|' . $request->ip());
+        });
+
+        RateLimiter::for('auth-register', function (Request $request) {
+            return Limit::perMinute(10)->by('register|' . $request->getHost() . '|' . $request->ip());
+        });
+
+        RateLimiter::for('auth-password', function (Request $request) {
+            return Limit::perMinute(10)->by('password|' . $request->getHost() . '|' . $request->ip());
+        });
+
+        RateLimiter::for('auth-validate-token', function (Request $request) {
+            return Limit::perMinute(120)->by('validate-token|' . $request->getHost() . '|' . $request->ip());
+        });
+
+        RateLimiter::for('public-welcome-email', function (Request $request) {
+            return Limit::perMinute(15)->by('welcome-email|' . $request->getHost() . '|' . $request->ip());
+        });
+
+        RateLimiter::for('public-branding', function (Request $request) {
+            return Limit::perMinute(120)->by('branding|' . $request->getHost() . '|' . $request->ip());
+        });
+
+        RateLimiter::for('public-form-token', function (Request $request) {
+            return Limit::perMinute(60)->by('form-token|' . $request->getHost() . '|' . $request->ip());
+        });
+
+        RateLimiter::for('public-display-config', function (Request $request) {
+            return Limit::perMinute(120)->by('display-config|' . $request->getHost() . '|' . $request->ip());
+        });
+
+        RateLimiter::for('api-docs', function (Request $request) {
+            return Limit::perMinute(120)->by('api-docs|' . $request->getHost() . '|' . $request->ip());
+        });
     }
 }
