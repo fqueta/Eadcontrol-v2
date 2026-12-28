@@ -73,8 +73,14 @@ Route::name('api.')->prefix('v1')->middleware([
         ->middleware(['auth:sanctum','auth.active'])
         ->name('users.impersonate');
 
-    Route::post('/login',[AuthController::class,'login'])->name('login');
+    Route::post('/login', [AuthController::class, 'login'])
+        ->middleware('throttle:10,1')
+        ->name('login');
+    Route::post('user/validate-token', [UserController::class, 'validateToken'])
+        ->middleware('throttle:60,1')
+        ->name('user.validate-token.post');
     Route::get('user/validate-token/{token}', [UserController::class, 'validateToken'])
+        ->middleware('throttle:60,1')
         ->name('user.validate-token');
 
     // Mapeamento para configuração do reCAPTCHA
@@ -83,15 +89,18 @@ Route::name('api.')->prefix('v1')->middleware([
 
     Route::get('register', [RegisteredUserController::class, 'create'])
         ->name('register');
-    Route::post('register', [RegisterController::class, 'store']);
+    Route::post('register', [RegisterController::class, 'store'])
+        ->middleware('throttle:10,1');
     Route::get('forgot-password', [PasswordResetLinkController::class, 'create'])
         ->name('password.request');
 
     Route::post('forgot-password', [PasswordResetLinkController::class, 'store'])
+        ->middleware('throttle:10,1')
         ->name('password.email');
     // Reset de senha via API (POST)
     // EN: Password reset endpoint for API clients (expects JSON)
     Route::post('reset-password', [\App\Http\Controllers\Auth\NewPasswordController::class, 'store'])
+        ->middleware('throttle:10,1')
         ->name('password.store');
     // Rotas de Checkout Público
     Route::get('public/checkout/course/{id}', [\App\Http\Controllers\api\CheckoutController::class, 'getCourse'])->name('public.checkout.course');
@@ -106,7 +115,9 @@ Route::name('api.')->prefix('v1')->middleware([
 
     // Envio de e-mail de boas-vindas (público)
     // EN: Public endpoint to send welcome email via Brevo channel
-    Route::post('emails/welcome', [EmailController::class, 'sendWelcome'])->name('emails.welcome');
+    Route::post('emails/welcome', [EmailController::class, 'sendWelcome'])
+        ->middleware('throttle:10,1')
+        ->name('emails.welcome');
     
 
     
@@ -365,8 +376,12 @@ Route::name('api.')->prefix('v1')->middleware([
     Route::any('webhook/{endp1}/{endp2}', [WebhookController::class, 'handleDoubleEndpoint'])->name('webhook.double');
 });
 
-// Rota de teste sem middleware de tenancy
+// Rota de teste sem middleware de tenancy (restrita a ambientes de desenvolvimento/teste)
 Route::post('/v1/teste-json-simple', function(\Illuminate\Http\Request $request) {
+    if (!app()->environment(['local', 'testing', 'dev'])) {
+        return response()->json(['message' => 'Not found'], 404);
+    }
+
     \Log::info('Teste JSON Simple - request->all():', $request->all());
     \Log::info('Teste JSON Simple - request->json()->all():', $request->json()->all() ?? []);
     \Log::info('Teste JSON Simple - request->getContent():', [$request->getContent()]);

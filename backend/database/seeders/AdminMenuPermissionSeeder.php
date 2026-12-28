@@ -127,5 +127,29 @@ class AdminMenuPermissionSeeder extends Seeder
         }, $permissions);
 
         DB::table('menu_permission')->insert($rows);
+
+        // Garante acesso aos novos itens "Chaves de API" e "Documentação API" sem alterar IDs 1..57
+        $extraMenuIds = DB::table('menus')
+            ->whereIn('url', ['/settings/api-keys', '/settings/api-docs'])
+            ->pluck('id')
+            ->all();
+
+        foreach ($extraMenuIds as $menuId) {
+            DB::table('menu_permission')->updateOrInsert(
+                [
+                    'menu_id'       => $menuId,
+                    'permission_id' => $adminPermissionId,
+                ],
+                [
+                    'can_view'   => true,
+                    'can_create' => true,
+                    'can_edit'   => true,
+                    'can_delete' => true,
+                    'can_upload' => false,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]
+            );
+        }
     }
 }

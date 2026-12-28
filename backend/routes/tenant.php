@@ -114,15 +114,25 @@ Route::name('api.')->prefix('api/v1')->middleware([
         return response()->noContent(204);
     })->where('any', '.*');
 
-    Route::post('/login',[AuthController::class,'login'])->name('api.login');
+    Route::post('/login', [AuthController::class, 'login'])
+        ->middleware('throttle:10,1')
+        ->name('api.login');
+    Route::post('user/validate-token', [UserController::class, 'validateToken'])
+        ->middleware('throttle:60,1')
+        ->name('user.validate-token.post');
+    Route::get('user/validate-token/{token}', [UserController::class, 'validateToken'])
+        ->middleware('throttle:60,1')
+        ->name('user.validate-token');
 
     Route::get('register', [RegisteredUserController::class, 'create'])
         ->name('register');
-    Route::post('register', [RegisterController::class, 'store']);
+    Route::post('register', [RegisterController::class, 'store'])
+        ->middleware('throttle:10,1');
     Route::get('forgot-password', [PasswordResetLinkController::class, 'create'])
         ->name('password.request');
 
     Route::post('forgot-password', [PasswordResetLinkController::class, 'store'])
+        ->middleware('throttle:10,1')
         ->name('password.email');
 
     // Cursos públicos sem autenticação (PT/EN)
@@ -154,9 +164,8 @@ Route::name('api.')->prefix('api/v1')->middleware([
         Route::get('courses', [CursoController::class, 'publicIndex'])->name('public.courses.index');
         Route::get('cursos', [CursoController::class, 'publicIndex'])->name('public.cursos.index');
         Route::get('course-display-config', [\App\Http\Controllers\api\CourseDisplayConfigController::class, 'index'])
+            ->middleware('throttle:60,1')
             ->name('public.courses.display-config');
-        Route::put('course-display-config', [\App\Http\Controllers\api\CourseDisplayConfigController::class, 'update'])
-            ->name('public.courses.display-config.update');
         Route::get('courses/by-id/{id}', [CursoController::class, 'publicShowById'])->name('public.courses.showById');
         Route::get('cursos/by-id/{id}', [CursoController::class, 'publicShowById'])->name('public.cursos.showById');
         Route::get('courses/by-slug/{slug}', [CursoController::class, 'publicShowBySlug'])->name('public.courses.showBySlug');
@@ -709,6 +718,19 @@ Route::name('api.')->prefix('api/v1')->middleware([
                 ->name('dashboard.charts.enrolled-monthly');
         });
 
+        // Configuração de exibição de cursos (somente administradores)
+        Route::put('course-display-config', [\App\Http\Controllers\api\CourseDisplayConfigController::class, 'update'])
+            ->name('courses.display-config.update');
+
+        // Gestão de Chaves de API do tenant (admin)
+        Route::get('api-keys/scopes', [\App\Http\Controllers\api\ApiKeyController::class, 'scopes'])->name('api-keys.scopes');
+        Route::post('api-keys/{id}/rotate', [\App\Http\Controllers\api\ApiKeyController::class, 'rotate'])->name('api-keys.rotate');
+        Route::post('api-keys/{id}/revoke', [\App\Http\Controllers\api\ApiKeyController::class, 'revoke'])->name('api-keys.revoke');
+        Route::apiResource('api-keys', \App\Http\Controllers\api\ApiKeyController::class, [
+            'parameters' => ['api-keys' => 'id'],
+            'only'       => ['index', 'store', 'update', 'destroy'],
+        ]);
+
         // Rotas para api-credentials
         Route::get('api-credentials/by-slug/{slug}', [\App\Http\Controllers\api\ApiCredentialController::class, 'getBySlug'])->name('api-credentials.by-slug');
         Route::get('api-credentials/trash/list', [\App\Http\Controllers\api\ApiCredentialController::class, 'trash'])->name('api-credentials.trash');
@@ -807,6 +829,80 @@ Route::name('api.')->prefix('api/v1')->middleware([
     Route::post('webhooks/{provider}', [CheckoutController::class, 'handleWebhook'])->name('webhook.payment');
     Route::any('webhook/{endp1}', [WebhookController::class, 'handleSingleEndpoint'])->name('webhook.single');
     Route::any('webhook/{endp1}/{endp2}', [WebhookController::class, 'handleDoubleEndpoint'])->name('webhook.double');
+
+    // ─── Documentação OpenAPI 3.1.0 & Explorador HTML ─────────────────────
+    Route::get('openapi.json', [\App\Http\Controllers\api\ApiDocsController::class, 'spec'])
+        ->middleware('throttle:60,1')
+        ->name('docs.openapi');
+    Route::get('docs', [\App\Http\Controllers\api\ApiDocsController::class, 'html'])
+        ->middleware('throttle:60,1')
+        ->name('docs.html');
+
+    // ─── API Externa (autenticada via X-API-Key / Bearer ead_live_...) ────
+    Route::prefix('external')->name('external.')->group(function () {
+        Route::get('me', [\App\Http\Controllers\api\ExternalApiController::class, 'me'])
+            ->middleware('api.key')
+            ->name('me');
+
+        Route::get('courses', [\App\Http\Controllers\api\ExternalApiController::class, 'courses'])
+            ->middleware('api.key:courses:read')
+            ->name('courses.index');
+        Route::get('courses/{id}', [\App\Http\Controllers\api\ExternalApiController::class, 'courseShow'])
+            ->middleware('api.key:courses:read')
+            ->name('courses.show');
+
+        Route::get('classes', [\App\Http\Controllers\api\ExternalApiController::class, 'classes'])
+            ->middleware('api.key:classes:read')
+            ->name('classes.index');
+
+        Route::get('clients', [\App\Http\Controllers\api\ExternalApiController::class, 'clients'])
+            ->middleware('api.key:clients:read')
+            ->name('clients.index');
+        Route::get('clients/{id}', [\App\Http\Controllers\api\ExternalApiController::class, 'clientShow'])
+            ->middleware('api.key:clients:read')
+            ->name('clients.show');
+        Route::post('clients', [\App\Http\Controllers\api\ExternalApiController::class, 'clientStore'])
+            ->middleware('api.key:clients:write')
+            ->name('clients.store');
+        Route::put('clients/{id}', [\App\Http\Controllers\api\ExternalApiController::class, 'clientUpdate'])
+            ->middleware('api.key:clients:write')
+            ->name('clients.update');
+
+        Route::get('enrollments', [\App\Http\Controllers\api\ExternalApiController::class, 'enrollments'])
+            ->middleware('api.key:enrollments:read')
+            ->name('enrollments.index');
+        Route::get('enrollments/{id}', [\App\Http\Controllers\api\ExternalApiController::class, 'enrollmentShow'])
+            ->middleware('api.key:enrollments:read')
+            ->name('enrollments.show');
+        Route::post('enrollments', [\App\Http\Controllers\api\ExternalApiController::class, 'enrollmentStore'])
+            ->middleware('api.key:enrollments:write')
+            ->name('enrollments.store');
+        Route::patch('enrollments/{id}', [\App\Http\Controllers\api\ExternalApiController::class, 'enrollmentUpdate'])
+            ->middleware('api.key:enrollments:write')
+            ->name('enrollments.update');
+
+        Route::get('products', [\App\Http\Controllers\api\ExternalApiController::class, 'products'])
+            ->middleware('api.key:products:read')
+            ->name('products.index');
+        Route::get('services', [\App\Http\Controllers\api\ExternalApiController::class, 'services'])
+            ->middleware('api.key:services:read')
+            ->name('services.index');
+
+        Route::get('appointments', [\App\Http\Controllers\api\ExternalApiController::class, 'appointments'])
+            ->middleware('api.key:appointments:read')
+            ->name('appointments.index');
+        Route::post('appointments', [\App\Http\Controllers\api\ExternalApiController::class, 'appointmentStore'])
+            ->middleware('api.key:appointments:write')
+            ->name('appointments.store');
+
+        Route::get('financial/accounts', [\App\Http\Controllers\api\ExternalApiController::class, 'financialAccounts'])
+            ->middleware('api.key:financial:read')
+            ->name('financial.accounts');
+
+        Route::get('reports/summary', [\App\Http\Controllers\api\ExternalApiController::class, 'reportsSummary'])
+            ->middleware('api.key:reports:read')
+            ->name('reports.summary');
+    });
 
     Route::fallback(function () {
         return response()->json(['message' => 'Rota não encontrada'], 404);

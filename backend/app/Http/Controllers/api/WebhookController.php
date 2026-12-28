@@ -24,6 +24,12 @@ class WebhookController extends Controller
     public function handleSingleEndpoint(Request $request, string $endp1)
     {
         try {
+            $configuredSecret = (string) config('services.webhook.secret', '');
+            if ($configuredSecret !== '' && !$this->verifyIncomingWebhookAuth($request, $configuredSecret)) {
+                Log::warning('Webhook rejeitado - autenticação inválida', ['endpoint' => $endp1, 'ip' => $request->ip()]);
+                return response()->json(['success' => false, 'message' => 'Assinatura ou token de webhook inválido'], 401);
+            }
+
             // Log da requisição recebida
             Log::info('Webhook recebido - Endpoint único', [
                 'endpoint' => $endp1,
@@ -51,11 +57,15 @@ class WebhookController extends Controller
                 'trace' => $e->getTraceAsString()
             ]);
 
-            return response()->json([
+            $payload = [
                 'success' => false,
                 'message' => 'Erro ao processar webhook',
-                'error' => $e->getMessage()
-            ], 500);
+            ];
+            if (config('app.debug')) {
+                $payload['error'] = $e->getMessage();
+            }
+
+            return response()->json($payload, 500);
         }
     }
 
@@ -70,6 +80,12 @@ class WebhookController extends Controller
     public function handleDoubleEndpoint(Request $request, string $endp1, string $endp2)
     {
         try {
+            $configuredSecret = (string) config('services.webhook.secret', '');
+            if ($configuredSecret !== '' && !$this->verifyIncomingWebhookAuth($request, $configuredSecret)) {
+                Log::warning('Webhook rejeitado - autenticação inválida', ['endpoint1' => $endp1, 'endpoint2' => $endp2, 'ip' => $request->ip()]);
+                return response()->json(['success' => false, 'message' => 'Assinatura ou token de webhook inválido'], 401);
+            }
+
             // Log da requisição recebida
             Log::info('Webhook recebido - Endpoint duplo', [
                 'endpoint1' => $endp1,
@@ -100,12 +116,33 @@ class WebhookController extends Controller
                 'trace' => $e->getTraceAsString()
             ]);
 
-            return response()->json([
+            $payload = [
                 'success' => false,
                 'message' => 'Erro ao processar webhook',
-                'error' => $e->getMessage()
-            ], 500);
+            ];
+            if (config('app.debug')) {
+                $payload['error'] = $e->getMessage();
+            }
+
+            return response()->json($payload, 500);
         }
+    }
+
+    /**
+     * Valida webhook por assinatura HMAC (X-Webhook-Signature) ou token em tempo constante (X-Webhook-Token).
+     */
+    private function verifyIncomingWebhookAuth(Request $request, string $secret): bool
+    {
+        if ($this->validateWebhookSignature($request, $secret)) {
+            return true;
+        }
+
+        $token = (string) ($request->header('X-Webhook-Token') ?? '');
+        if ($token !== '' && hash_equals($secret, $token)) {
+            return true;
+        }
+
+        return false;
     }
 
     /**

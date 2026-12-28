@@ -35,6 +35,27 @@ class ApiCredentialController extends Controller
     }
 
     /**
+     * Mascara segredos armazenados em config antes de devolver via API.
+     */
+    protected function maskCredentialSecrets(ApiCredential $credential): ApiCredential
+    {
+        $config = $credential->config;
+        if (!is_array($config)) {
+            return $credential;
+        }
+
+        $secretKeys = ['pass', 'secret_access_key', 'access_token', 'api_key', 'webhook_secret', 'token', 'secret'];
+        foreach ($secretKeys as $key) {
+            if (array_key_exists($key, $config) && $config[$key] !== null && $config[$key] !== '') {
+                $config[$key] = '';
+            }
+        }
+        $credential->config = $config;
+
+        return $credential;
+    }
+
+    /**
      * Busca credencial diretamente pelo slug para uso no painel.
      */
     public function getBySlug(Request $request, string $slug)
@@ -48,11 +69,7 @@ class ApiCredentialController extends Controller
             return response()->json(['message' => 'Credencial não encontrada', 'exists' => false], 404);
         }
 
-        // Não expor senha/segredos reais por completo no GET
-        $config = $credential->config ?? [];
-        if (isset($config['pass'])) $config['pass'] = '';
-        if (isset($config['secret_access_key'])) $config['secret_access_key'] = '';
-        $credential->config = $config;
+        $this->maskCredentialSecrets($credential);
 
         return response()->json([
             'exists' => true,
@@ -81,6 +98,7 @@ class ApiCredentialController extends Controller
 
         $perPage = $request->input('per_page', 15);
         $credentials = $query->paginate($perPage);
+        $credentials->getCollection()->transform(fn (ApiCredential $item) => $this->maskCredentialSecrets($item));
 
         return response()->json($credentials);
     }
@@ -165,16 +183,7 @@ class ApiCredentialController extends Controller
             return response()->json(['message' => 'Credential not found'], 404);
         }
 
-        if ($credential) {
-             $config = $credential->config;
-             if (isset($config['pass'])) {
-                 $config['pass'] = ''; // Return empty so it's not exposed
-             }
-             if (isset($config['secret_access_key'])) {
-                 $config['secret_access_key'] = '';
-             }
-             $credential->config = $config;
-        }
+        $this->maskCredentialSecrets($credential);
 
         return response()->json($credential);
     }
@@ -239,6 +248,12 @@ class ApiCredentialController extends Controller
                      unset($data['config']['access_token']);
                  }
             }
+
+            foreach (['api_key', 'webhook_secret', 'token', 'secret'] as $plainSecretKey) {
+                if (array_key_exists($plainSecretKey, $data['config']) && empty($data['config'][$plainSecretKey])) {
+                    unset($data['config'][$plainSecretKey]);
+                }
+            }
             
             // Merge with existing config to ensure we don't lose other keys if partial config sent
             // But if full config sent, we replace.
@@ -283,8 +298,12 @@ class ApiCredentialController extends Controller
     /**
      * Remove the specified resource from storage.
      */
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
+        if ($deny = $this->checkGroup1Access($request)) {
+            return $deny;
+        }
+
         $credential = ApiCredential::find($id);
 
         if (!$credential) {
@@ -299,17 +318,26 @@ class ApiCredentialController extends Controller
     /**
      * Display a listing of trashed resources.
      */
-    public function trash()
+    public function trash(Request $request)
     {
+        if ($deny = $this->checkGroup1Access($request)) {
+            return $deny;
+        }
+
         $credentials = ApiCredential::onlyTrashed()->paginate(15);
+        $credentials->getCollection()->transform(fn (ApiCredential $item) => $this->maskCredentialSecrets($item));
         return response()->json($credentials);
     }
 
     /**
      * Restore the specified resource from storage.
      */
-    public function restore($id)
+    public function restore(Request $request, $id)
     {
+        if ($deny = $this->checkGroup1Access($request)) {
+            return $deny;
+        }
+
         $credential = ApiCredential::onlyTrashed()->find($id);
 
         if (!$credential) {
@@ -324,8 +352,12 @@ class ApiCredentialController extends Controller
     /**
      * Permanently remove the specified resource from storage.
      */
-    public function forceDelete($id)
+    public function forceDelete(Request $request, $id)
     {
+        if ($deny = $this->checkGroup1Access($request)) {
+            return $deny;
+        }
+
         $credential = ApiCredential::onlyTrashed()->find($id);
 
         if (!$credential) {

@@ -64,17 +64,41 @@ class PermissionService
         }
     }
     /**
+     * Verifica se o usuário pertence ao grupo de Cliente/Responsável (sem acesso administrativo).
+     */
+    protected function isClientOrGuardian(User $user): bool
+    {
+        $clientPermId = 7;
+        try {
+            $opt = Qlib::qoption('permission_client_id');
+            if ($opt !== null && $opt !== '' && is_numeric($opt)) {
+                $clientPermId = (int) $opt;
+            }
+        } catch (\Throwable $e) {
+            $clientPermId = 7;
+        }
+
+        return ((int) ($user->permission_id ?? 0)) >= $clientPermId;
+    }
+
+    /**
      * metodo para loca
      */
     public function get_id_menu_by_url($rm){
         $url = $this->get_url_by_route($rm);
-        $menu_exist = Menu::where('url',$url)->first();
-        if($menu_exist){
-            return $menu_exist->id;
-        }else{
+        if ($url === '') {
             return 0;
         }
-        // return Menu::where('url',$url)->first()->id;
+
+        $candidates = [$url];
+        if (str_starts_with($url, '/admin/')) {
+            $candidates[] = preg_replace('#^/admin#', '', $url);
+        } elseif ($url !== '/admin') {
+            $candidates[] = '/admin' . $url;
+        }
+
+        $menuId = Menu::whereIn('url', array_values(array_unique($candidates)))->value('id');
+        return $menuId ? (int) $menuId : 0;
     }
     /**
      * Verifica se o usuário autenticado está ativo e se possui a permissão solicitada.
@@ -118,63 +142,49 @@ class PermissionService
         }
 
         // Verifica permissão para a rota atual
-        $routeName = request()->route()->getName();
-        if($this->get_url_by_route_exception($routeName)){
+        $routeName = request()->route()?->getName() ?? '';
+        if ($this->get_url_by_route_exception($routeName, (string) $permissao, $user)) {
             return true;
         }
-        $ret = $this->can($user, $routeName, $permissao);
+
+        // Clientes e responsáveis não possuem acesso a rotas administrativas
+        if ($this->isClientOrGuardian($user)) {
+            return false;
+        }
+
+        $ret = $this->can($user, $routeName, (string) $permissao);
         return $ret;
     }
     /**
-     * Metodo de exeção de rotas para url, para que todos podem ter acesso
+     * Exceções explícitas de leitura para rotas compartilhadas com alunos/painel.
+     * Nenhuma rota de escrita é liberada aqui.
      */
-    private function get_url_by_route_exception($name = '')
+    private function get_url_by_route_exception(string $name, string $permissao, User $user): bool
     {
-        
-        // dd($name);
-        $map = [
-            'api.situacoes-matricula.index' => true,
-            'api.situacoes-matricula.show' => true,
-            'api.situacoes-matricula.store' => true,
-            'api.situacoes-matricula.update' => true,
-            'api.situacoes-matricula.destroy' => true,
-            'api.categories.show' => true,
-            'api.categories.index' => true,
-            'api.categories.store' => true,
-            'api.categories.update' => true,
-            'api.categories.destroy' => true,
-            'api.financial.categories.index' => true,
-            'api.financial.categories.store' => true,
-            'api.financial.categories.update' => true,
-            'api.financial.categories.destroy' => true,
+        if ($permissao !== 'view' || $name === '') {
+            return false;
+        }
 
-            'api.services.index' => true,
-            'api.services.store' => true,
-            'api.services.show' => true,
-            'api.services.update' => true,
-            'api.services.destroy' => true,
-
-            'api.appointments.index' => true,
-            'api.appointments.store' => true,
-            'api.appointments.show' => true,
-            'api.appointments.update' => true,
-            'api.appointments.destroy' => true,
-
-            'api.stock.index' => true,
-            'api.stock.store' => true,
-            'api.stock.show' => true,
-            'api.stock.update' => true,
-            'api.stock.destroy' => true,
-            
-            'api.stock-entries.index' => true,
-            'api.stock-entries.store' => true,
-            'api.stock-entries.show' => true,
-            'api.stock-entries.update' => true,
-            'api.stock-entries.destroy' => true,
+        $sharedReadRoutes = [
+            'api.cursos.show',
+            'api.courses.show',
+            'api.situacoes-matricula.index',
+            'api.situacoes-matricula.show',
+            'api.categories.index',
+            'api.categories.show',
+            'api.product-categories',
+            'api.service-categories',
         ];
 
-        // return $map[$name] ?? false;
-        return true;
+        if (in_array($name, $sharedReadRoutes, true)) {
+            return true;
+        }
+
+        if ($name === 'api.financial.categories.index' && !$this->isClientOrGuardian($user)) {
+            return true;
+        }
+
+        return false;
     }
     private function get_url_by_route($name = '')
     {
@@ -187,38 +197,46 @@ class PermissionService
         }
 
         $map = [
-            'api.permissions.'             => '/settings/permissions',
-            'api.users.'                   => '/settings/users',
-            'api.parcelamentos.'           => '/settings/table-installment',
-            'api.file-storage.'            => '/settings/system',
-            'api.situacoes-matricula.'     => '/school/enrollment-situation',
-            'api.metrics.'                 => '/settings/metrics',
-            'api.dashboard-metrics.'       => '/settings/metrics',
-            'api.clients.'                 => '/clients',
-            'api.options.'                 => '/settings/system',
-            'api.pages.'                   => '/site/menus-site',
-            'api.posts.'                   => '/posts',
-            'api.aircraft.'                => '/aircraft',
-            'api.aeronaves.'               => '/settings/aircrafts',
-            'api.categories.'              => '/categories',
-            'api.product-categories'       => '/categories',
-            'api.service-categories'       => '/categories',
-            'api.product-units.'           => '/admin/products',
-            'api.products.'                => '/admin/products',
-            'api.services.'                => '/services',
-            'api.service-units.'           => '/services',
-            'api.service-orders.'          => '/service-orders',
-            'api.cursos.'                  => '/school/courses',
-            'api.courses.'                 => '/school/courses',
-            'api.turmas.'                  => '/school/classes',
-            'api.classes.'                 => '/school/classes',
-            'api.modules.'                 => '/school/modules',
-            'api.activities.'              => '/school/activities',
-            'api.matriculas.'              => '/school/enroll',
-            'api.financial.categories.'    => '/admin/financial/categories',
+            'api.permissions.'                   => '/settings/permissions',
+            'api.users.'                         => '/settings/users',
+            'api.parcelamentos.'                 => '/settings/table-installment',
+            'api.file-storage.'                  => '/settings/system',
+            'api.situacoes-matricula.'           => '/school/enrollment-situation',
+            'api.metrics.'                       => '/settings/metrics',
+            'api.dashboard-metrics.'             => '/settings/metrics',
+            'api.clients.'                       => '/clients',
+            'api.options.'                       => '/settings/system',
+            'api.pages.'                         => '/site/menus-site',
+            'api.posts.'                         => '/posts',
+            'api.aircraft.'                      => '/aircraft',
+            'api.aeronaves.'                     => '/settings/aircrafts',
+            'api.categories.'                    => '/categories',
+            'api.product-categories'             => '/categories',
+            'api.service-categories'             => '/categories',
+            'api.product-units.'                 => '/admin/products',
+            'api.products.'                      => '/admin/products',
+            'api.services.'                      => '/admin/services',
+            'api.service-units.'                 => '/admin/services',
+            'api.service-orders.'                => '/admin/service-orders',
+            'api.appointments.'                  => '/admin/salon/appointments',
+            'api.stock.'                         => '/admin/estoque',
+            'api.stock-entries.'                 => '/admin/estoque',
+            'api.stock-movements.'               => '/admin/estoque/movements',
+            'api.cupons.'                        => '/settings/cupom-desconto',
+            'api.invites.'                       => '/school/invites',
+            'api.live-sessions.'                 => '/school/live-sessions',
+            'api.api-keys.'                      => '/settings/api-keys',
+            'api.cursos.'                        => '/school/courses',
+            'api.courses.'                       => '/school/courses',
+            'api.turmas.'                        => '/school/classes',
+            'api.classes.'                       => '/school/classes',
+            'api.modules.'                       => '/school/modules',
+            'api.activities.'                    => '/school/activities',
+            'api.matriculas.'                    => '/school/enroll',
+            'api.financial.categories.'          => '/admin/financial/categories',
+            'api.financial.accounts.'            => '/admin/financial',
             'api.financial.accounts-receivable.' => '/admin/financial',
             'api.financial.accounts-payable.'    => '/admin/financial',
-            'api.financial.accounts-receivable.' => '/admin/financial',
         ];
 
         foreach ($map as $prefix => $url) {

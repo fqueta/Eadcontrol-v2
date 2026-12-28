@@ -70,7 +70,9 @@
         { "title": "Categorias", "url": "/categories" },
         { "title": "Tabelas de parcelamento", "url": "/settings/table-installment" },
         { "title": "Tabelas de desconto", "url": "/settings/table-discount" },
-        { "title": "Sistema", "url": "/settings/system"}
+        { "title": "Sistema", "url": "/settings/system"},
+        { "title": "Chaves de API", "url": "/settings/api-keys", "icon": "KeyRound" },
+        { "title": "Documentação API", "url": "/settings/api-docs", "icon": "BookOpen" }
     ]
   }
 ]

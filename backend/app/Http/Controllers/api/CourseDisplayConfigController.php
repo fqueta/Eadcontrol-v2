@@ -17,6 +17,11 @@ class CourseDisplayConfigController extends Controller
 
     public function update(Request $request)
     {
+        $user = $request->user();
+        if (!$user || (int) ($user->permission_id ?? 999) > 2) {
+            return response()->json(['message' => 'Acesso negado.'], 403);
+        }
+
         $validator = Validator::make($request->all(), [
             'badge_position' => 'nullable|in:top-right,top-left,bottom-right,bottom-left,top-center,bottom-center,hidden',
         ]);

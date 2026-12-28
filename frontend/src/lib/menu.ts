@@ -17,6 +17,8 @@ import {
   Smartphone,
   Bot,
   Award,
+  KeyRound,
+  BookOpen,
   LucideIcon,
 } from "lucide-react";
 import { MenuItemDTO, MenuItemResolved } from "@/types/menu";
@@ -41,6 +43,8 @@ export const iconMap: Record<string, LucideIcon> = {
   Smartphone,
   Bot,
   Award,
+  KeyRound,
+  BookOpen,
 };
 
 // Helper to check if can_view is truthy (considers 1, '1', true as truthy)
@@ -400,6 +404,20 @@ export const defaultMenu: MenuItemDTO[] = [
       {
         title: "Integrações",
         url: "/admin/settings/integrations",
+        permission: "settings.integrations.view",
+        can_view: true
+      },
+      {
+        title: "Chaves de API",
+        url: "/admin/settings/api-keys",
+        icon: "KeyRound",
+        permission: "settings.integrations.view",
+        can_view: true
+      },
+      {
+        title: "Documentação API",
+        url: "/admin/settings/api-docs",
+        icon: "BookOpen",
         permission: "settings.integrations.view",
         can_view: true
       },

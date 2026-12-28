@@ -27,9 +27,12 @@ return Application::configure(basePath: dirname(__DIR__))
             \Illuminate\Http\Middleware\HandleCors::class,
         ]);
 
-        // Aplicar CORS globalmente para todas as rotas da API
+        // Aplicar CORS globalmente para todas as rotas da API e cabeçalhos defensivos
         $middleware->api(prepend: [
             \Illuminate\Http\Middleware\HandleCors::class,
+        ]);
+        $middleware->api(append: [
+            \App\Http\Middleware\SecurityHeadersMiddleware::class,
         ]);
 
         // Alias para middlewares customizados
@@ -38,6 +41,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'auth.active'    => \App\Http\Middleware\EnsureActiveUser::class,
             'saas.admin'     => \App\Http\Middleware\CheckSaasPermission::class,
             'saas.tenancy'   => \App\Http\Middleware\SaasTenancyByHeader::class,
+            'api.key'        => \App\Http\Middleware\AuthenticateApiKey::class,
         ]);
 
         $middleware->web(append: [

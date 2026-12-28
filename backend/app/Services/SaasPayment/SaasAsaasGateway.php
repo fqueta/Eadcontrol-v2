@@ -256,11 +256,15 @@ class SaasAsaasGateway implements SaasPaymentGatewayInterface
      */
     public function handleWebhook(Request $request)
     {
-        $token = $request->header('asaas-access-token');
+        $token = (string) ($request->header('asaas-access-token') ?? '');
 
-        if ($this->webhookSecret && $token !== $this->webhookSecret) {
-            Log::error('SaaS Asaas Webhook: Token inválido', ['token' => $token]);
-            return response()->json(['error' => 'Invalid webhook token'], 401);
+        if ($this->webhookSecret) {
+            if (!hash_equals((string) $this->webhookSecret, $token)) {
+                Log::error('SaaS Asaas Webhook: Token inválido');
+                return response()->json(['error' => 'Invalid webhook token'], 401);
+            }
+        } elseif (app()->environment('production')) {
+            Log::warning('SaaS Asaas Webhook Warning: webhookSecret não configurado em produção.');
         }
 
         $event = $request->input('event');

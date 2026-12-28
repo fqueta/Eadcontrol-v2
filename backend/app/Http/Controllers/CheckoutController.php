@@ -84,12 +84,13 @@ class CheckoutController extends Controller
             \Log::error("Webhook routing error for provider [{$provider}]: " . $e->getMessage(), [
                 'trace' => $e->getTraceAsString()
             ]);
-            return response()->json([
-                'error' => 'Webhook routing failed', 
-                'message' => $e->getMessage(),
-                'file' => $e->getFile(),
-                'line' => $e->getLine()
-            ], 400);
+            $payload = ['error' => 'Webhook routing failed'];
+            if (config('app.debug')) {
+                $payload['message'] = $e->getMessage();
+                $payload['file'] = $e->getFile();
+                $payload['line'] = $e->getLine();
+            }
+            return response()->json($payload, 400);
         }
     }
 }

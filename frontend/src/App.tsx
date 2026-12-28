@@ -54,6 +54,8 @@ const UserCreate = lazy(() => import("./pages/settings/UserCreate"));
 const UserProfiles = lazy(() => import("./pages/settings/UserProfiles"));
 const SystemSettings = lazy(() => import("./pages/settings/SystemSettings"));
 const IntegrationsList = lazy(() => import("./pages/settings/IntegrationsList"));
+const ApiKeys = lazy(() => import("./pages/settings/ApiKeys"));
+const ApiDocs = lazy(() => import("./pages/settings/ApiDocs"));
 const Stages = lazy(() => import("./pages/settings/Stages"));
 const FunnelCreate = lazy(() => import("./pages/settings/FunnelCreate"));
 const FunnelEdit = lazy(() => import("./pages/settings/FunnelEdit"));
@@ -943,6 +945,20 @@ const App = () => {
                 <AdminProtectedRoute>
                   <AppLayout>
                     <IntegrationsList />
+                  </AppLayout>
+                </AdminProtectedRoute>
+              } />
+              <Route path="/admin/settings/api-keys" element={
+                <AdminProtectedRoute>
+                  <AppLayout>
+                    <ApiKeys />
+                  </AppLayout>
+                </AdminProtectedRoute>
+              } />
+              <Route path="/admin/settings/api-docs" element={
+                <AdminProtectedRoute>
+                  <AppLayout>
+                    <ApiDocs />
                   </AppLayout>
                 </AdminProtectedRoute>
               } />

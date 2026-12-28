@@ -108,7 +108,9 @@
         { "title": "Funil e etapas", "url": "/settings/stages" },
         { "title": "Categorias", "url": "/categories" },        
         { "title": "Integrações", "url": "/settings/integrations" },
-        { "title": "Sistema", "url": "/settings/system"}
+        { "title": "Sistema", "url": "/settings/system"},
+        { "title": "Chaves de API", "url": "/settings/api-keys", "icon": "KeyRound" },
+        { "title": "Documentação API", "url": "/settings/api-docs", "icon": "BookOpen" }
     ]
   }
 ]

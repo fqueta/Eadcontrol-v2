@@ -23,18 +23,21 @@ class AuthService {
 
   /**
    * validateToken
-   * pt-BR: Valida o token atual usando GET `/user/validate-token/{token}`.
+   * pt-BR: Valida o token atual usando POST `/user/validate-token` com header Authorization: Bearer.
    *        Retorna `true` se válido, `false` se inválido.
-   * en-US: Validates the current token via GET `/user/validate-token/{token}`.
+   * en-US: Validates the current token via POST `/user/validate-token` with Authorization: Bearer header.
    *        Returns `true` if valid, `false` if invalid.
    */
   async validateToken(token?: string): Promise<boolean> {
     const tk = token || localStorage.getItem('auth_token');
     if (!tk) return false;
     try {
-      const response = await fetch(`${API_BASE_URL}/user/validate-token/${tk}`, {
-        method: 'GET',
-        headers: this.getHeaders(false),
+      const response = await fetch(`${API_BASE_URL}/user/validate-token`, {
+        method: 'POST',
+        headers: {
+          ...this.getHeaders(false),
+          'Authorization': `Bearer ${tk}`,
+        },
       });
 
       if (!response.ok) {
@@ -46,18 +49,20 @@ class AuthService {
         return false;
       }
 
-      // Tenta interpretar resposta com campo `valid`
+      // Interpreta resposta com campo `valid` ou `status`
       try {
         const data = await response.json();
         if (typeof data?.valid === 'boolean') {
           return data.valid;
+        }
+        if (typeof data?.status === 'string') {
+          return data.status === 'valid';
         }
       } catch {
         // Se não conseguir parsear, assume válido para evitar logout indevido
         return true;
       }
 
-      // Sem campo `valid`, assume válido
       return true;
     } catch (error) {
       // Em erros de rede, não forçar logout automaticamente

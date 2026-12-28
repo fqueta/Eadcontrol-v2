@@ -7,6 +7,7 @@ use App\Notifications\WelcomeEmailNotification;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * EmailController
@@ -29,6 +30,16 @@ class EmailController extends Controller
             'course_id' => ['nullable'],
         ]);
 
+        $limitKey = 'welcome-email:' . sha1(strtolower($validated['email']));
+        if (RateLimiter::tooManyAttempts($limitKey, 3)) {
+            $retryAfter = RateLimiter::availableIn($limitKey);
+            return response()->json([
+                'success' => false,
+                'message' => 'Muitas solicitações para este e-mail. Tente novamente mais tarde.',
+            ], 429)->header('Retry-After', (string) max(1, $retryAfter));
+        }
+        RateLimiter::hit($limitKey, 15 * 60);
+
         $recipient = new NotificationRecipient($validated['email'], $validated['name']);
         $courseTitle = $validated['course_title'] ?? 'seu curso';
         $courseId = $validated['course_id'] ?? null;
@@ -44,11 +55,14 @@ class EmailController extends Controller
             ]);
         } catch (\Throwable $e) {
             Log::error('EmailController: Welcome email failed', ['error' => $e->getMessage()]);
-            return response()->json([
+            $payload = [
                 'success' => false,
                 'message' => 'Failed to send welcome email',
-                'error' => $e->getMessage(),
-            ], 500);
+            ];
+            if (config('app.debug')) {
+                $payload['error'] = $e->getMessage();
+            }
+            return response()->json($payload, 500);
         }
     }
 }

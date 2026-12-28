@@ -462,13 +462,18 @@ class UserController extends Controller
      * Se o usuário do token estiver inativo (ativo != 's' ou status != 'actived'),
      * o token é revogado e o status retornado será "invalid".
      */
-    public function validateToken(Request $request, string $token)
+    public function validateToken(Request $request, ?string $token = null)
     {
+        $resolved = $request->bearerToken() ?: $request->input('token') ?: $token;
+        if (empty($resolved)) {
+            return response()->json(['status' => 'invalid', 'valid' => false], 401);
+        }
+
         // Suporta ambos formatos: "id|token" e apenas "token"
         $tokenId = null;
-        $plain = $token;
-        if (str_contains($token, '|')) {
-            [$tokenId, $plain] = explode('|', $token, 2);
+        $plain = (string) $resolved;
+        if (str_contains($plain, '|')) {
+            [$tokenId, $plain] = explode('|', $plain, 2);
         }
 
         $hashed = hash('sha256', $plain);
@@ -476,13 +481,13 @@ class UserController extends Controller
 
         if ($tokenId) {
             $pat = PersonalAccessToken::find($tokenId);
-            if (!$pat || $pat->token !== $hashed) {
-                return response()->json(['status' => 'invalid']);
+            if (!$pat || !hash_equals((string) $pat->token, $hashed)) {
+                return response()->json(['status' => 'invalid', 'valid' => false]);
             }
         } else {
             $pat = PersonalAccessToken::where('token', $hashed)->first();
             if (!$pat) {
-                return response()->json(['status' => 'invalid']);
+                return response()->json(['status' => 'invalid', 'valid' => false]);
             }
         }
 
@@ -496,10 +501,10 @@ class UserController extends Controller
             } catch (\Throwable $e) {
                 // opcionalmente registrar log
             }
-            return response()->json(['status' => 'invalid', 'message' => 'Usuário inativo'], 419);
+            return response()->json(['status' => 'invalid', 'valid' => false, 'message' => 'Usuário inativo'], 419);
         }
 
-        return response()->json(['status' => 'valid']);
+        return response()->json(['status' => 'valid', 'valid' => true]);
     }
 
     /**
@@ -743,10 +748,15 @@ class UserController extends Controller
             return response()->json(['error' => 'Acesso negado'], 403);
         }
 
-        // Verifica permissão de edição/gerenciamento de usuários
-        // if (!$this->permissionService->isHasPermission('edit')) {
-        //     return response()->json(['error' => 'Sem permissão para impersonate'], 403);
-        // }
+        // Verifica permissão de edição/gerenciamento de usuários e bloqueia clientes/responsáveis
+        $clientPermId = (int) ($this->cliente_permission_id ?: 7);
+        $adminPermId = (int) ($admin->permission_id ?? 999);
+        if (
+            $adminPermId >= $clientPermId ||
+            ($adminPermId > 2 && !$this->permissionService->can($admin, 'api.users.update', 'edit'))
+        ) {
+            return response()->json(['error' => 'Sem permissão para impersonate'], 403);
+        }
 
         $targetUser = User::findOrFail($id);
 
@@ -763,6 +773,12 @@ class UserController extends Controller
 
         // Gera o token para o usuário alvo
         $token = $targetUser->createToken('impersonate_token')->plainTextToken;
+
+        \Log::info('User impersonation granted', [
+            'admin_id' => $admin->id,
+            'target_user_id' => $targetUser->id,
+            'ip' => $request->ip(),
+        ]);
 
         // Dados extras para o frontend (menu, redirecionamento)
         $group = DB::table('permissions')->where('id', $targetUser->permission_id)->first();

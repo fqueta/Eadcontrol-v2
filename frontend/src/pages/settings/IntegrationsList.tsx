@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import { 
   Plus, 
   Search, 
@@ -19,7 +20,9 @@ import {
   Settings2,
   Smartphone,
   Lock,
-  Bot
+  Bot,
+  KeyRound,
+  BookOpen
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -194,7 +197,19 @@ export default function IntegrationsList() {
           </div>
         </div>
         
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="outline" size="sm" asChild className="gap-2">
+            <Link to="/admin/settings/api-keys">
+              <KeyRound className="h-4 w-4" />
+              <span>Chaves de API</span>
+            </Link>
+          </Button>
+          <Button variant="outline" size="sm" asChild className="gap-2">
+            <Link to="/admin/settings/api-docs">
+              <BookOpen className="h-4 w-4" />
+              <span>Docs API</span>
+            </Link>
+          </Button>
           <div className="flex items-center bg-zinc-100 dark:bg-zinc-800 p-1 rounded-lg">
             <Button 
               variant={!showTrash ? "secondary" : "ghost"} 

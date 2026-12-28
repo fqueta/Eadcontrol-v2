@@ -26,10 +26,11 @@ beforeEach(function () {
         $this->markTestSkipped('Tenancy setup failed: ' . $e->getMessage());
     }
 
-    // Create user
+    // Create Group 1 (Master) user
     $this->user = User::factory()->create([
-        'ativo' => 's', 
-        'status' => 'actived'
+        'permission_id' => 1,
+        'ativo'         => 's',
+        'status'        => 'actived',
     ]);
     \Laravel\Sanctum\Sanctum::actingAs($this->user, ['*']);
 });
@@ -153,4 +154,24 @@ test('utility get method decrypts password', function () {
     
     expect($retrieved)->not->toBeNull();
     expect($retrieved->config['pass'])->toBe('decrypted-value');
+});
+
+test('non group 1 user receives 403 on all api credential endpoints including destructive ones', function () {
+    $credential = ApiCredential::create(['name' => 'Protected', 'slug' => 'protected-cred']);
+    $regularUser = User::factory()->create([
+        'permission_id' => 7,
+        'ativo'         => 's',
+        'status'        => 'actived',
+    ]);
+    \Laravel\Sanctum\Sanctum::actingAs($regularUser, ['*']);
+    $domain = $this->tenant->domains->first()->domain;
+
+    getJson("http://{$domain}/api/v1/api-credentials")->assertStatus(403);
+    postJson("http://{$domain}/api/v1/api-credentials", ['name' => 'Hack'])->assertStatus(403);
+    getJson("http://{$domain}/api/v1/api-credentials/{$credential->id}")->assertStatus(403);
+    putJson("http://{$domain}/api/v1/api-credentials/{$credential->id}", ['name' => 'Hack'])->assertStatus(403);
+    deleteJson("http://{$domain}/api/v1/api-credentials/{$credential->id}")->assertStatus(403);
+    getJson("http://{$domain}/api/v1/api-credentials/trash/list")->assertStatus(403);
+    putJson("http://{$domain}/api/v1/api-credentials/{$credential->id}/restore")->assertStatus(403);
+    deleteJson("http://{$domain}/api/v1/api-credentials/{$credential->id}/force")->assertStatus(403);
 });

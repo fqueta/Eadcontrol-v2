@@ -812,7 +812,8 @@ class MatriculaController extends Controller
         if (!$user) {
             return response()->json(['error' => 'Acesso negado'], 403);
         }
-        if (!$this->permissionService->isHasPermission('view')) {
+        $isClient = $this->isClient($user);
+        if (!$isClient && !$this->permissionService->isHasPermission('view')) {
             return response()->json(['error' => 'Acesso negado'], 403);
         }
 
@@ -837,6 +838,10 @@ class MatriculaController extends Controller
                 'cursos.modulos as curso_modulos'
             )
             ->findOrFail($id);
+
+        if ($isClient && (string) $matricula->id_cliente !== (string) $user->id) {
+            return response()->json(['error' => 'Acesso negado'], 403);
+        }
 
         $data = $matricula->toArray();
         $data['meta'] = $this->getAllMatriculaMeta($matricula->id);

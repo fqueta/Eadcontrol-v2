@@ -80,11 +80,15 @@ class AsaasPaymentGateway implements PaymentGatewayInterface
         // No Asaas, a verificação costuma ser através de um header de authorization
         // configurado na hora de criar o Webhook, ou no payload.
         // Simulando uma validação básica pelo header 'asaas-access-token'
-        $token = $request->header('asaas-access-token');
+        $token = (string) ($request->header('asaas-access-token') ?? '');
 
-        if ($this->webhookSecret && $token !== $this->webhookSecret) {
-            Log::error('Asaas Webhook Error: Token inválido', ['token' => $token]);
-            return response()->json(['error' => 'Invalid webhook token'], 401);
+        if ($this->webhookSecret) {
+            if (!hash_equals((string) $this->webhookSecret, $token)) {
+                Log::error('Asaas Webhook Error: Token inválido');
+                return response()->json(['error' => 'Invalid webhook token'], 401);
+            }
+        } elseif (app()->environment('production')) {
+            Log::warning('Asaas Webhook Warning: webhookSecret não configurado em produção.');
         }
 
         $event = $request->input('event');
