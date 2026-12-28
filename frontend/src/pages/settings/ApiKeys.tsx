@@ -619,8 +619,8 @@ export default function ApiKeys() {
 
       {/* Dialog Criar/Editar */}
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
+        <DialogContent className="w-[95vw] max-w-2xl max-h-[90vh] overflow-y-auto grid-cols-[minmax(0,1fr)]">
+          <DialogHeader className="min-w-0">
             <DialogTitle>{editingKey ? 'Editar Chave de API' : 'Nova Chave de API'}</DialogTitle>
             <DialogDescription>
               Defina os escopos mínimos necessários, limite de requisições e restrições opcionais.
@@ -772,33 +772,34 @@ export default function ApiKeys() {
 
       {/* Modal de exibição única do segredo */}
       <Dialog open={Boolean(secretModal)} onOpenChange={(open) => !open && setSecretModal(null)}>
-        <DialogContent className="max-w-xl">
-          <DialogHeader>
+        <DialogContent className="w-[95vw] max-w-2xl overflow-hidden grid-cols-[minmax(0,1fr)]">
+          <DialogHeader className="min-w-0">
             <DialogTitle className="flex items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-emerald-500" />
-              {secretModal?.title}
+              <ShieldCheck className="h-5 w-5 text-emerald-500 shrink-0" />
+              <span className="truncate">{secretModal?.title}</span>
             </DialogTitle>
             <DialogDescription>{secretModal?.warning}</DialogDescription>
           </DialogHeader>
 
           {secretModal && (
-            <div className="space-y-4">
+            <div className="space-y-4 min-w-0">
               <div className="rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3 text-xs text-amber-900 dark:text-amber-200">
                 Armazene esta chave em um cofre de segredos ou variável de ambiente. Após fechar esta janela, ela não poderá ser recuperada.
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 min-w-0">
                 <Label>Sua chave de API</Label>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <Input
                     readOnly
                     value={secretModal.plainKey}
-                    className="font-mono text-xs"
+                    className="font-mono text-xs min-w-0 flex-1"
                   />
                   <Button
                     type="button"
                     variant="outline"
                     size="icon"
+                    className="shrink-0"
                     onClick={() => copyText(secretModal.plainKey, 'Chave de API', setCopiedSecret)}
                   >
                     {copiedSecret ? <Check className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
@@ -806,13 +807,13 @@ export default function ApiKeys() {
                 </div>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 min-w-0">
                 <Label className="flex items-center gap-1.5">
-                  <Terminal className="h-3.5 w-3.5" />
+                  <Terminal className="h-3.5 w-3.5 shrink-0" />
                   Teste rápido com cURL
                 </Label>
-                <div className="relative">
-                  <pre className="rounded-lg bg-zinc-950 text-zinc-100 p-3 pr-12 text-xs overflow-x-auto font-mono">
+                <div className="relative min-w-0">
+                  <pre className="w-full max-w-full rounded-lg bg-zinc-950 text-zinc-100 p-3 pr-12 text-xs overflow-x-auto whitespace-pre-wrap break-all font-mono">
                     {curlSnippet}
                   </pre>
                   <Button
@@ -829,7 +830,7 @@ export default function ApiKeys() {
             </div>
           )}
 
-          <DialogFooter className="gap-2 sm:gap-0">
+          <DialogFooter className="gap-2 sm:gap-2 flex-wrap">
             <Button
               type="button"
               variant="outline"

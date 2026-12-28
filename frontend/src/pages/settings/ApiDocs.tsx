@@ -461,7 +461,7 @@ export default function ApiDocs() {
           </Card>
 
           {/* Painel de detalhes */}
-          <div className="lg:col-span-8 space-y-6">
+          <div className="lg:col-span-8 space-y-6 min-w-0">
             {activeEndpoint ? (
               <>
                 <Card>
@@ -584,8 +584,8 @@ export default function ApiDocs() {
                         { key: 'js', label: 'JavaScript', code: jsSnippet },
                         { key: 'php', label: 'PHP', code: phpSnippet },
                       ].map((tab) => (
-                        <TabsContent key={tab.key} value={tab.key} className="relative mt-3">
-                          <pre className="rounded-lg bg-zinc-950 text-zinc-100 p-4 pr-12 text-xs overflow-x-auto font-mono">
+                        <TabsContent key={tab.key} value={tab.key} className="relative mt-3 min-w-0">
+                          <pre className="w-full max-w-full rounded-lg bg-zinc-950 text-zinc-100 p-4 pr-12 text-xs overflow-x-auto font-mono">
                             {tab.code}
                           </pre>
                           <Button
