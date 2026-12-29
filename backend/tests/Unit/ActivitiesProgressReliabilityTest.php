@@ -192,3 +192,14 @@ test('MatriculaController validates validade_acesso and normalizes empty string 
     $normalized = $normMethod->invoke($controller, ['validade_acesso' => '   ']);
     expect($normalized['validade_acesso'])->toBeNull();
 });
+
+test('SecurityHeadersMiddleware sends strict-origin-when-cross-origin and SAMEORIGIN', function () {
+    $middleware = new \App\Http\Middleware\SecurityHeadersMiddleware();
+    $request = Request::create('https://cursos.incluireeducar.com.br/', 'GET');
+
+    $response = $middleware->handle($request, fn () => response('ok', 200));
+
+    expect($response->headers->get('X-Content-Type-Options'))->toBe('nosniff');
+    expect($response->headers->get('X-Frame-Options'))->toBe('SAMEORIGIN');
+    expect($response->headers->get('Referrer-Policy'))->toBe('strict-origin-when-cross-origin');
+});

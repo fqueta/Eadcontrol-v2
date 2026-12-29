@@ -16,8 +16,8 @@ class SecurityHeadersMiddleware
         $response = $next($request);
 
         $response->headers->set('X-Content-Type-Options', 'nosniff', false);
-        $response->headers->set('X-Frame-Options', 'DENY', false);
-        $response->headers->set('Referrer-Policy', 'no-referrer', false);
+        $response->headers->set('X-Frame-Options', 'SAMEORIGIN', false);
+        $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin', false);
 
         return $response;
     }

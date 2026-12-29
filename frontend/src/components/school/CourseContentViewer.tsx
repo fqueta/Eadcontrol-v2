@@ -3410,6 +3410,7 @@ function htmlEquals(a: string, b: string): boolean {
                               src={embedWithApi}
                               title={title}
                               loading="lazy"
+                              referrerPolicy="strict-origin-when-cross-origin"
                               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                               allowFullScreen
                             />
@@ -3462,6 +3463,7 @@ function htmlEquals(a: string, b: string): boolean {
                             src={String(url)}
                             title={title}
                             loading="lazy"
+                            referrerPolicy="strict-origin-when-cross-origin"
                             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                             allowFullScreen
                           />
