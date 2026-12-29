@@ -1,4 +1,5 @@
-import { EnrollmentRecord, CreateEnrollmentInput, UpdateEnrollmentInput, EnrollmentsListParams } from '@/types/enrollments';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { EnrollmentRecord, CreateEnrollmentInput, UpdateEnrollmentInput, EnrollmentsListParams, BulkAccessValidityPayload } from '@/types/enrollments';
 import { enrollmentsService } from '@/services/enrollmentsService';
 import { useGenericApi } from './useGenericApi';
 
@@ -44,6 +45,20 @@ export function useUpdateEnrollment(mutationOptions?: any) {
 export function useDeleteEnrollment(mutationOptions?: any) {
   const api = getEnrollmentsApi();
   return api.useDelete(mutationOptions);
+}
+
+export function useBulkUpdateAccessValidity(mutationOptions?: any) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: BulkAccessValidityPayload) => enrollmentsService.bulkUpdateAccessValidity(payload),
+    onSuccess: (...args) => {
+      queryClient.invalidateQueries({ queryKey: ['enrollments'] });
+      mutationOptions?.onSuccess?.(...args);
+    },
+    onError: (...args) => {
+      mutationOptions?.onError?.(...args);
+    },
+  });
 }
 
 export const useEnrollmentsApi = getEnrollmentsApi;

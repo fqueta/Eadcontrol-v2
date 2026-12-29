@@ -1,6 +1,13 @@
 import { PaginatedResponse, ApiResponse, ApiDeleteResponse } from '@/types/index';
 import { BaseApiService } from './BaseApiService';
-import { EnrollmentRecord, CreateEnrollmentInput, UpdateEnrollmentInput, EnrollmentsListParams } from '@/types/enrollments';
+import {
+  EnrollmentRecord,
+  CreateEnrollmentInput,
+  UpdateEnrollmentInput,
+  EnrollmentsListParams,
+  BulkAccessValidityPayload,
+  BulkAccessValidityResponse,
+} from '@/types/enrollments';
 
 /**
  * EnrollmentsService
@@ -118,6 +125,14 @@ class EnrollmentsService extends BaseApiService {
    */
   async syncEnrollmentInvoices(id: string, payload: any): Promise<any> {
     return this.post<any>(`/matriculas/${id}/sync-invoices`, payload);
+  }
+
+  /**
+   * bulkUpdateAccessValidity
+   * pt-BR: Atualiza a validade de acesso de múltiplas matrículas em lote.
+   */
+  async bulkUpdateAccessValidity(payload: BulkAccessValidityPayload): Promise<BulkAccessValidityResponse> {
+    return this.post<BulkAccessValidityResponse>('/matriculas/bulk-access-validity', payload);
   }
 
 

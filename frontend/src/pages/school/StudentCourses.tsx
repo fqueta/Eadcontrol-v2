@@ -9,6 +9,7 @@ import { useNavigate } from 'react-router-dom';
 import { coursesService } from '@/services/coursesService';
 import { publicCoursesService } from '@/services/publicCoursesService';
 import { useToast } from '@/hooks/use-toast';
+import { getAccessValidityState } from '@/lib/enrollmentAccess';
 
 /**
  * StudentCourses
@@ -257,7 +258,10 @@ export default function StudentCourses() {
     const coverUrl = resolveCoverUrl(enroll);
     const statusLower = status.toLowerCase();
     const isConcluded = statusLower.includes('conclu') || statusLower.includes('finaliz') || statusLower.includes('complet') || hasCertificate;
-    const actionLabel = isConcluded ? 'Revisar curso' : 'Continuar curso';
+    const accessState = activeCategory === 'mat' ? getAccessValidityState(enroll?.validade_acesso) : null;
+    const isExpired = accessState?.status === 'expired';
+    const isExpiringSoon = accessState?.status === 'expiring_soon' && accessState.daysRemaining !== null && accessState.daysRemaining <= 15;
+    const actionLabel = isExpired ? 'Acesso expirado' : isConcluded ? 'Revisar curso' : 'Continuar curso';
     const disabledNav = !resolveCourseSlug(enroll) && !resolveCourseId(enroll);
 
     return (
@@ -301,6 +305,16 @@ export default function StudentCourses() {
           <CardDescription className="line-clamp-1 text-xs mt-1">
              {resolveTurmaName(enroll) || 'Curso online'}
           </CardDescription>
+          {isExpired && accessState?.formattedDate && (
+            <Badge className="mt-2 w-fit bg-red-100 text-red-700 border border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-900/60 text-[10px] font-bold">
+              Acesso expirado em {accessState.formattedDate}
+            </Badge>
+          )}
+          {!isExpired && isExpiringSoon && accessState?.formattedDate && (
+            <Badge className="mt-2 w-fit bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900/60 text-[10px] font-bold">
+              Acesso até {accessState.formattedDate}
+            </Badge>
+          )}
         </CardHeader>
         <CardContent className="p-5 pt-2">
           <div className="flex flex-col gap-2 mt-auto">
@@ -310,7 +324,13 @@ export default function StudentCourses() {
                    size="sm" 
                    disabled={disabledNav} 
                    onClick={(e) => { e.stopPropagation(); handleContinueCourse(enroll); }}
-                   className={isConcluded ? "bg-emerald-600 hover:bg-emerald-700 text-white rounded-md" : "bg-primary hover:bg-blue-700 text-white rounded-md"}
+                   className={
+                     isExpired
+                       ? "bg-red-600 hover:bg-red-700 text-white rounded-md"
+                       : isConcluded
+                         ? "bg-emerald-600 hover:bg-emerald-700 text-white rounded-md"
+                         : "bg-primary hover:bg-blue-700 text-white rounded-md"
+                   }
                 >
                    {actionLabel}
                 </Button>
@@ -465,6 +485,9 @@ export default function StudentCourses() {
                          const hasCertificate = Boolean((enroll?.preferencias || {})?.certificate_url);
                          const statusLower = status.toLowerCase();
                          const isConcludedLocal = statusLower.includes('conclu') || statusLower.includes('finaliz') || statusLower.includes('complet') || hasCertificate;
+                         const accessStateLocal = activeCategory === 'mat' ? getAccessValidityState(enroll?.validade_acesso) : null;
+                         const isExpiredLocal = accessStateLocal?.status === 'expired';
+                         const isExpiringSoonLocal = accessStateLocal?.status === 'expiring_soon' && accessStateLocal.daysRemaining !== null && accessStateLocal.daysRemaining <= 15;
                          const disabledNav = !resolveCourseSlug(enroll) && !resolveCourseId(enroll);
                          const coverUrl = resolveCoverUrl(enroll);
                          
@@ -500,6 +523,16 @@ export default function StudentCourses() {
                                     {status && (
                                        <span className="text-xs text-muted-foreground">• {status}</span>
                                     )}
+                                    {isExpiredLocal && accessStateLocal?.formattedDate && (
+                                       <Badge className="bg-red-100 text-red-700 border border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-900/60 text-[10px] font-bold">
+                                          Acesso expirado em {accessStateLocal.formattedDate}
+                                       </Badge>
+                                    )}
+                                    {!isExpiredLocal && isExpiringSoonLocal && accessStateLocal?.formattedDate && (
+                                       <Badge className="bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900/60 text-[10px] font-bold">
+                                          Acesso até {accessStateLocal.formattedDate}
+                                       </Badge>
+                                    )}
                                  </div>
                                </div>
                              </div>
@@ -530,9 +563,15 @@ export default function StudentCourses() {
                                       size="sm" 
                                       disabled={disabledNav} 
                                       onClick={(e) => { e.stopPropagation(); handleContinueCourse(enroll); }}
-                                      className={isConcludedLocal ? "bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm rounded-md" : "bg-primary hover:bg-blue-700 text-white shadow-sm rounded-md"}
+                                      className={
+                                        isExpiredLocal
+                                          ? "bg-red-600 hover:bg-red-700 text-white shadow-sm rounded-md"
+                                          : isConcludedLocal
+                                            ? "bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm rounded-md"
+                                            : "bg-primary hover:bg-blue-700 text-white shadow-sm rounded-md"
+                                      }
                                    >
-                                      {isConcludedLocal ? 'Revisar' : 'Continuar'}
+                                      {isExpiredLocal ? 'Acesso expirado' : isConcludedLocal ? 'Revisar' : 'Continuar'}
                                    </Button>
                                  </>
                                ) : (

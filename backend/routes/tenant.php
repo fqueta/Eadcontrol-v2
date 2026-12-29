@@ -345,42 +345,42 @@ Route::name('api.')->prefix('api/v1')->middleware([
         // Salvar progresso de atividades (posição de vídeo)
         Route::post('activities-progress/video-position/save', [ActivitiesProgressController::class, 'saveVideoPosition'])
             ->name('activities-progress.video-position.save')
-            ->middleware('throttle:120,1');
+            ->middleware('throttle:activities-progress-write');
 
         // Obter progresso de atividades (posição de vídeo)
         Route::get('activities-progress/video-position/{activity_id}', [ActivitiesProgressController::class, 'getVideoPosition'])
             ->name('activities-progress.video-position.get')
-            ->middleware('throttle:120,1');
+            ->middleware('throttle:activities-progress-read');
 
         // Obter progresso de atividades por query (activity_id, id_matricula, course_id)
         Route::get('activities-progress/video-position/get', [ActivitiesProgressController::class, 'getVideoPositionByQuery'])
             ->name('activities-progress.video-position.get-query')
-            ->middleware('throttle:120,1');
+            ->middleware('throttle:activities-progress-read');
 
         // Obter progresso do aluno no curso (último progresso salvo)
         Route::get('activities-progress/course', [ActivitiesProgressController::class, 'getCourseProgress'])
             ->name('activities-progress.course')
-            ->middleware('throttle:120,1');
+            ->middleware('throttle:activities-progress-read');
 
         // Obter currículo completo do curso com progresso por matrícula
         Route::get('activities-progress/curriculum', [ActivitiesProgressController::class, 'getCourseCurriculumWithProgress'])
             ->name('activities-progress.curriculum')
-            ->middleware('throttle:120,1');
+            ->middleware('throttle:activities-progress-read');
 
         // Marcar atividade como concluída
         Route::post('activities-progress/complete', [ActivitiesProgressController::class, 'complete'])
             ->name('activities-progress.complete')
-            ->middleware('throttle:120,1');
+            ->middleware('throttle:activities-progress-write');
 
         // Relatório de notas do curso (Admin)
         Route::get('activities-progress/course/{course_id}/grades', [ActivitiesProgressController::class, 'getCourseGrades'])
             ->name('activities-progress.course.grades')
-            ->middleware('throttle:60,1');
+            ->middleware('throttle:activities-progress-read');
 
         // Desmarcar atividade como concluída
         Route::post('activities-progress/incomplete', [ActivitiesProgressController::class, 'incomplete'])
             ->name('activities-progress.incomplete')
-            ->middleware('throttle:120,1');
+            ->middleware('throttle:activities-progress-write');
 
         // Responsáveis (clientes com permission_id=8)
         Route::get('responsaveis', [ClientController::class, 'responsaveisIndex'])->name('responsaveis.index');

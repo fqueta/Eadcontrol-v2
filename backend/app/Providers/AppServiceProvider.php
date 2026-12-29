@@ -90,5 +90,16 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('api-docs', function (Request $request) {
             return Limit::perMinute(120)->by('api-docs|' . $request->getHost() . '|' . $request->ip());
         });
+
+        // Dedicated per-user rate limiters for student progress routes
+        RateLimiter::for('activities-progress-read', function (Request $request) {
+            $userKey = $request->user()?->id ?? $request->ip();
+            return Limit::perMinute(300)->by('progress-read|' . $request->getHost() . '|' . $userKey);
+        });
+
+        RateLimiter::for('activities-progress-write', function (Request $request) {
+            $userKey = $request->user()?->id ?? $request->ip();
+            return Limit::perMinute(180)->by('progress-write|' . $request->getHost() . '|' . $userKey);
+        });
     }
 }

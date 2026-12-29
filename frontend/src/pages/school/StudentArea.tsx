@@ -13,6 +13,7 @@ import { publicCoursesService } from '@/services/publicCoursesService';
 import { useToast } from '@/hooks/use-toast';
 import { certificatesService } from '@/services/certificatesService';
 import { getInstitutionWhatsApp } from '@/lib/branding';
+import { getAccessValidityState } from '@/lib/enrollmentAccess';
 import { videoTipsService, VideoTip } from '@/services/videoTipsService';
 import VideoTipModal from '@/components/school/VideoTipModal';
 import { Input } from '@/components/ui/input';
@@ -421,6 +422,9 @@ export default function StudentArea() {
     const status = String(enroll?.status || enroll?.situacao || '').trim();
     const hasCertificate = Boolean((enroll?.preferencias || {})?.certificate_url);
     const coverUrl = resolveCoverUrl(enroll);
+    const accessState = activeCategory === 'mat' ? getAccessValidityState(enroll?.validade_acesso) : null;
+    const isExpired = accessState?.status === 'expired';
+    const isExpiringSoon = accessState?.status === 'expiring_soon' && accessState.daysRemaining !== null && accessState.daysRemaining <= 15;
 
     return (
       <Card key={String(enroll?.id || Math.random())} className="hover:shadow-sm transition-shadow">
@@ -434,11 +438,21 @@ export default function StudentArea() {
           </div>
         )}
         <CardHeader>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <CardTitle className="text-lg">{title}</CardTitle>
             {status && <Badge variant="outline">{status}</Badge>}
           </div>
           <CardDescription>Matrícula • acesso ao conteúdo do curso</CardDescription>
+          {isExpired && accessState?.formattedDate && (
+            <Badge className="mt-1 w-fit bg-red-100 text-red-700 border border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-900/60 text-[10px] font-bold">
+              Acesso expirado em {accessState.formattedDate}
+            </Badge>
+          )}
+          {!isExpired && isExpiringSoon && accessState?.formattedDate && (
+            <Badge className="mt-1 w-fit bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900/60 text-[10px] font-bold">
+              Acesso até {accessState.formattedDate}
+            </Badge>
+          )}
         </CardHeader>
         <CardContent>
           <div className="space-y-3">
@@ -449,7 +463,13 @@ export default function StudentArea() {
                 </div>
                 <div className="text-xs text-muted-foreground">Progresso: {progress}%</div>
                 <div className="flex gap-2">
-                  <Button size="sm" onClick={() => handleContinueCourse(enroll)}>Continuar curso</Button>
+                  <Button
+                    size="sm"
+                    variant={isExpired ? 'destructive' : 'default'}
+                    onClick={() => handleContinueCourse(enroll)}
+                  >
+                    {isExpired ? 'Acesso expirado' : 'Continuar curso'}
+                  </Button>
                   {hasCertificate && (
                     <Button size="sm" variant="outline" onClick={() => window.open((enroll?.preferencias || {})?.certificate_url, '_blank')}>Certificado</Button>
                   )}

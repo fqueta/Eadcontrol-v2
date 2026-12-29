@@ -9,6 +9,8 @@ use App\Models\Curso;
 use App\Models\Matricula;
 use App\Models\Module; // Para resolver título e atividades por módulo legado (post_parent)
 use App\Models\User; // Para obter o nome do aluno
+use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -30,7 +32,7 @@ class ActivitiesProgressController extends Controller
             return null;
         }
 
-        if ($matricula->validade_acesso && $matricula->validade_acesso->isPast()) {
+        if ($matricula->validade_acesso && $matricula->validade_acesso->copy()->endOfDay()->isPast()) {
             return response()->json([
                 'error' => 'Acesso expirado',
                 'message' => 'O prazo de acesso para esta matrícula expirou em ' . $matricula->validade_acesso->format('d/m/Y') . '. Entre em contato com o suporte para renovar.',
@@ -59,6 +61,44 @@ class ActivitiesProgressController extends Controller
         }
 
         return null;
+    }
+
+    /**
+     * Upsert atômico por (activity_id, id_matricula) resistente a concorrência.
+     * EN: Concurrency-safe upsert by (activity_id, id_matricula).
+     */
+    private function upsertProgress(int $activityId, int $matriculaId, callable $mutator): ActivityProgress
+    {
+        $progress = ActivityProgress::firstOrNew([
+            'activity_id' => $activityId,
+            'id_matricula' => $matriculaId,
+        ]);
+        $mutator($progress);
+
+        try {
+            $progress->save();
+            return $progress;
+        } catch (UniqueConstraintViolationException $e) {
+            // Re-lê e reaplica alterações após corrida entre requisições simultâneas
+        } catch (QueryException $e) {
+            $sqlState = (string) ($e->errorInfo[0] ?? $e->getCode() ?? '');
+            $driverCode = (int) ($e->errorInfo[1] ?? 0);
+            $isDuplicate = $sqlState === '23000'
+                || $driverCode === 1062
+                || str_contains($e->getMessage(), 'Duplicate entry');
+
+            if (!$isDuplicate) {
+                throw $e;
+            }
+        }
+
+        $existing = ActivityProgress::where('activity_id', $activityId)
+            ->where('id_matricula', $matriculaId)
+            ->firstOrFail();
+        $mutator($existing);
+        $existing->save();
+
+        return $existing;
     }
 
     public function saveVideoPosition(Request $request)
@@ -104,7 +144,7 @@ class ActivitiesProgressController extends Controller
 
         // Garantir que a matrícula pertence ao usuário autenticado (proteção para clientes).
         // EN: Ensure the enrollment belongs to the authenticated user (client protection).
-        $matricula = Matricula::select('id', 'id_cliente', 'validade_acesso')->find($data['id_matricula']);
+        $matricula = Matricula::select('id', 'id_cliente', 'situacao_id', 'validade_acesso')->find($data['id_matricula']);
         if (!$matricula) {
             return response()->json(['error' => 'Matrícula não encontrada'], 404);
         }
@@ -118,22 +158,21 @@ class ActivitiesProgressController extends Controller
             return $blockedResponse;
         }
 
-        // Upsert por (activity_id, id_matricula) preservando o config existente.
-        // EN: Upsert by (activity_id, id_matricula) while preserving existing config.
-        $progress = ActivityProgress::firstOrNew([
-            'activity_id' => $data['activity_id'],
-            'id_matricula' => $data['id_matricula'],
-        ]);
+        // Upsert por (activity_id, id_matricula) preservando o config existente e sem sobrescrever completed.
+        // EN: Upsert by (activity_id, id_matricula) preserving existing config and completion state.
+        $progress = $this->upsertProgress(
+            (int) $data['activity_id'],
+            (int) $data['id_matricula'],
+            function (ActivityProgress $progress) use ($data) {
+                $progress->course_id = $data['course_id'];
+                $progress->module_id = $data['module_id'] ?? null;
+                $progress->seconds = $data['seconds'];
 
-        $progress->course_id = $data['course_id'];
-        $progress->module_id = $data['module_id'] ?? null;
-        $progress->seconds = $data['seconds'];
-
-        $existingConfig = is_array($progress->config) ? $progress->config : [];
-        $incomingConfig = (array)($data['config'] ?? []);
-        $progress->config = array_merge($existingConfig, $incomingConfig);
-
-        $progress->save();
+                $existingConfig = is_array($progress->config) ? $progress->config : [];
+                $incomingConfig = (array) ($data['config'] ?? []);
+                $progress->config = array_merge($existingConfig, $incomingConfig);
+            }
+        );
 
         return response()->json([
             'message' => 'Progresso salvo com sucesso',
@@ -166,7 +205,7 @@ class ActivitiesProgressController extends Controller
         $idMatricula = (int) $validator->validated()['id_matricula'];
         $activityId = (int) $activity_id;
 
-        $matricula = Matricula::select('id', 'id_cliente', 'validade_acesso')->find($idMatricula);
+        $matricula = Matricula::select('id', 'id_cliente', 'situacao_id', 'validade_acesso')->find($idMatricula);
         if (!$matricula) {
             return response()->json(['error' => 'Matrícula não encontrada'], 404);
         }
@@ -231,7 +270,7 @@ class ActivitiesProgressController extends Controller
             ], 200);
         }
 
-        $matricula = Matricula::select('id', 'id_cliente', 'validade_acesso')->find($idMatricula);
+        $matricula = Matricula::select('id', 'id_cliente', 'situacao_id', 'validade_acesso')->find($idMatricula);
         if (!$matricula) {
             return response()->json(['error' => 'Matrícula não encontrada'], 404);
         }
@@ -309,7 +348,7 @@ class ActivitiesProgressController extends Controller
             $data['config'] = is_array($decoded) ? $decoded : null;
         }
 
-        $matricula = Matricula::select('id', 'id_cliente', 'validade_acesso')->find($data['id_matricula']);
+        $matricula = Matricula::select('id', 'id_cliente', 'situacao_id', 'validade_acesso')->find($data['id_matricula']);
         if (!$matricula) {
             return response()->json(['error' => 'Matrícula não encontrada'], 404);
         }
@@ -322,54 +361,40 @@ class ActivitiesProgressController extends Controller
             return $blockedResponse;
         }
 
-        // Upsert progresso e marca como concluído
-        $progress = ActivityProgress::firstOrNew([
-            'activity_id' => $data['activity_id'],
-            'id_matricula' => $data['id_matricula'],
-        ]);
+        // Upsert progresso e marca como concluído (resistente a corrida)
+        $progress = $this->upsertProgress(
+            (int) $data['activity_id'],
+            (int) $data['id_matricula'],
+            function (ActivityProgress $progress) use ($data) {
+                if (isset($data['course_id'])) {
+                    $progress->course_id = $data['course_id'];
+                }
+                if (isset($data['module_id'])) {
+                    $progress->module_id = $data['module_id'];
+                }
+                // Atualiza segundos apenas se informado, não vazio e maior que zero.
+                // EN: Update seconds only if provided, non-empty, and greater than zero.
+                if (array_key_exists('seconds', $data) && $data['seconds'] !== null && $data['seconds'] !== '') {
+                    $providedSeconds = (int) $data['seconds'];
+                    if ($providedSeconds > 0) {
+                        $progress->seconds = $providedSeconds;
+                    }
+                }
 
-        if (isset($data['course_id'])) {
-            $progress->course_id = $data['course_id'];
-        }
-        if (isset($data['module_id'])) {
-            $progress->module_id = $data['module_id'];
-        }
-        // Atualiza segundos apenas se informado, não vazio e maior que zero.
-        // EN: Update seconds only if provided, non-empty, and greater than zero.
-        if (array_key_exists('seconds', $data) && $data['seconds'] !== null && $data['seconds'] !== '') {
-            $providedSeconds = (int) $data['seconds'];
-            if ($providedSeconds > 0) {
-                $progress->seconds = $providedSeconds;
+                // Atualiza o status de conclusão na coluna dedicada
+                // EN: Update completion status on the dedicated column
+                $progress->completed = true;
+
+                // Remove qualquer sinalizador 'completed' prévio da config e mantém completed_at
+                // EN: Remove any prior 'completed' flag from config and keep completed_at
+                $existingConfig = is_array($progress->config) ? $progress->config : [];
+                unset($existingConfig['completed']);
+                $newConfig = array_merge($existingConfig, (array) ($data['config'] ?? []), [
+                    'completed_at' => now()->toISOString(true),
+                ]);
+                $progress->config = $newConfig;
             }
-        }
-
-        // Atualiza o status de conclusão na coluna dedicada
-        // EN: Update completion status on the dedicated column
-        $progress->completed = true;
-
-        // Atualiza segundos apenas se informado, não vazio e maior que zero.
-        // EN: Update seconds only if provided, non-empty, and greater than zero.
-        if (array_key_exists('seconds', $data) && $data['seconds'] !== null && $data['seconds'] !== '') {
-            $providedSeconds = (int) $data['seconds'];
-            if ($providedSeconds > 0) {
-                $progress->seconds = $providedSeconds;
-            }
-        }
-
-        // Atualiza o status de conclusão na coluna dedicada
-        // EN: Update completion status on the dedicated column
-        $progress->completed = true;
-
-        // Remove qualquer sinalizador 'completed' prévio da config e mantém completed_at
-        // EN: Remove any prior 'completed' flag from config and keep completed_at
-        $existingConfig = is_array($progress->config) ? $progress->config : [];
-        unset($existingConfig['completed']);
-        $newConfig = array_merge($existingConfig, (array)($data['config'] ?? []), [
-            'completed_at' => now()->toISOString(true),
-        ]);
-        $progress->config = $newConfig;
-
-        $progress->save();
+        );
 
         // Verificar conclusão do curso (100% das atividades)
         // Check course completion (100% of activities)
@@ -489,7 +514,7 @@ class ActivitiesProgressController extends Controller
             $data['config'] = is_array($decoded) ? $decoded : null;
         }
 
-        $matricula = Matricula::select('id', 'id_cliente', 'validade_acesso')->find($data['id_matricula']);
+        $matricula = Matricula::select('id', 'id_cliente', 'situacao_id', 'validade_acesso')->find($data['id_matricula']);
         if (!$matricula) {
             return response()->json(['error' => 'Matrícula não encontrada'], 404);
         }
@@ -502,26 +527,25 @@ class ActivitiesProgressController extends Controller
             return $blockedResponse;
         }
 
-        $progress = ActivityProgress::firstOrNew([
-            'activity_id' => $data['activity_id'],
-            'id_matricula' => $data['id_matricula'],
-        ]);
+        $progress = $this->upsertProgress(
+            (int) $data['activity_id'],
+            (int) $data['id_matricula'],
+            function (ActivityProgress $progress) use ($data) {
+                if (isset($data['seconds'])) {
+                    $progress->seconds = $data['seconds'];
+                }
 
-        if (isset($data['seconds'])) {
-            $progress->seconds = $data['seconds'];
-        }
+                // Atualiza o status de conclusão na coluna dedicada
+                // EN: Update completion status on the dedicated column
+                $progress->completed = false;
 
-        // Atualiza o status de conclusão na coluna dedicada
-        // EN: Update completion status on the dedicated column
-        $progress->completed = false;
-
-        $existingConfig = is_array($progress->config) ? $progress->config : [];
-        // Remove sinalizadores de conclusão e aplica config adicional
-        unset($existingConfig['completed'], $existingConfig['completed_at']);
-        $newConfig = array_merge($existingConfig, (array)($data['config'] ?? []));
-        $progress->config = $newConfig;
-
-        $progress->save();
+                $existingConfig = is_array($progress->config) ? $progress->config : [];
+                // Remove sinalizadores de conclusão e aplica config adicional
+                unset($existingConfig['completed'], $existingConfig['completed_at']);
+                $newConfig = array_merge($existingConfig, (array) ($data['config'] ?? []));
+                $progress->config = $newConfig;
+            }
+        );
 
         return response()->json([
             'message' => 'Atividade desmarcada como concluída',
@@ -556,7 +580,7 @@ class ActivitiesProgressController extends Controller
         $courseId = (int) $data['course_id'];
         $idMatricula = (int) $data['id_matricula'];
 
-        $matricula = Matricula::select('id', 'id_cliente', 'validade_acesso')->find($idMatricula);
+        $matricula = Matricula::select('id', 'id_cliente', 'situacao_id', 'validade_acesso')->find($idMatricula);
         if (!$matricula) {
             return response()->json(['error' => 'Matrícula não encontrada'], 404);
         }
@@ -676,12 +700,17 @@ class ActivitiesProgressController extends Controller
 
         // Busca matrícula e valida acesso
         // EN: Fetch enrollment and validate access
-        $matricula = Matricula::select('id', 'id_cliente', 'id_curso', 'validade_acesso')->find($idMatricula);
+        $matricula = Matricula::select('id', 'id_cliente', 'id_curso', 'situacao_id', 'validade_acesso')->find($idMatricula);
         if (!$matricula) {
             return response()->json(['error' => 'Matrícula não encontrada'], 404);
         }
         if ((int)($user->permission_id ?? 0) === 7 && (string)$matricula->id_cliente !== (string)$user->id) {
             return response()->json(['error' => 'Acesso negado: matrícula não pertence ao usuário'], 403);
+        }
+
+        // Validar validade de acesso (apenas para alunos)
+        if ($blockedResponse = $this->checkEnrollmentAccess($matricula, $user)) {
+            return $blockedResponse;
         }
 
         // Busca curso e seu currículo (modulos)

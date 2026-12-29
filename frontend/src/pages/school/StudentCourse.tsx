@@ -16,7 +16,9 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import commentsService from '@/services/commentsService';
-import { Star } from 'lucide-react';
+import { Star, ShieldAlert, ArrowLeft, MessageCircle, CalendarClock } from 'lucide-react';
+import { getInstitutionWhatsApp } from '@/lib/branding';
+import { getAccessValidityState, extractAccessExpiredError, formatIsoDateBR } from '@/lib/enrollmentAccess';
 import { formatDistanceToNow } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 
@@ -139,22 +141,41 @@ export default function StudentCourse({ fetchVariant = 'public' }: { fetchVarian
   );
 
   /**
-   * enrollmentId
-   * pt-BR: Extrai o id da matrícula válida (primeiro item da lista).
-   * en-US: Extracts the valid enrollment id (first item in the list).
+   * currentEnrollment / enrollmentId
+   * pt-BR: Extrai a matrícula válida e avalia a data de validade de acesso.
+   * en-US: Extracts valid enrollment and evaluates access expiration date.
    */
-  const enrollmentId = useMemo(() => {
+  const currentEnrollment = useMemo(() => {
     const arr = (enrollmentsResp as any)?.data || (enrollmentsResp as any)?.items || [];
-    const first = Array.isArray(arr) ? arr[0] : undefined;
-    const candidate = first?.id || first?.id_matricula || first?.matricula_id;
+    return Array.isArray(arr) ? arr[0] : undefined;
+  }, [enrollmentsResp]);
+
+  const enrollmentId = useMemo(() => {
+    const candidate = currentEnrollment?.id || currentEnrollment?.id_matricula || currentEnrollment?.matricula_id;
     const asNum = Number(candidate);
     return Number.isFinite(asNum) ? asNum : candidate;
-  }, [enrollmentsResp]);
+  }, [currentEnrollment]);
 
   const hasValidEnrollment = useMemo(() => {
     const arr = enrollmentsResp?.data || [];
     return Array.isArray(arr) && arr.length > 0;
   }, [enrollmentsResp]);
+
+  const accessState = useMemo(
+    () => getAccessValidityState(currentEnrollment?.validade_acesso),
+    [currentEnrollment?.validade_acesso]
+  );
+
+  const [backendAccessExpired, setBackendAccessExpired] = useState<{ validadeAcesso?: string | null; message?: string } | null>(null);
+  const isEnrollmentExpired = isStudent && (accessState.status === 'expired' || Boolean(backendAccessExpired));
+  const expiredDateLabel = formatIsoDateBR(backendAccessExpired?.validadeAcesso) || accessState.formattedDate;
+  const supportWhatsAppUrl = useMemo(() => {
+    const raw = String(getInstitutionWhatsApp() || '').replace(/\D+/g, '');
+    if (!raw) return null;
+    const digits = raw.startsWith('55') ? raw : `55${raw}`;
+    const msg = encodeURIComponent(`Olá! Meu acesso ao curso "${course?.titulo || course?.nome || effectiveSlug}" expirou${expiredDateLabel ? ` em ${expiredDateLabel}` : ''}. Gostaria de solicitar a renovação.`);
+    return `https://wa.me/${digits}?text=${msg}`;
+  }, [course, effectiveSlug, expiredDateLabel]);
 
   const canAccessContent = isAdmin || hasValidEnrollment;
 
@@ -704,6 +725,7 @@ export default function StudentCourse({ fetchVariant = 'public' }: { fetchVarian
   useEffect(() => {
     const cid = (course as any)?.id ?? (course as any)?.course_id ?? (course as any)?.token;
     if (!cid || !enrollmentId) return;
+    if (isEnrollmentExpired) return;
     if (currentActivityKey) return; // não sobrescreve se já houver atividade atual
     (async () => {
       try {
@@ -736,11 +758,17 @@ export default function StudentCourse({ fetchVariant = 'public' }: { fetchVarian
         if (nextId !== undefined && nextId !== null) {
           setCurrentActivityKey(String(nextId));
         }
-      } catch {
-        // noop
+      } catch (err) {
+        const expiredInfo = extractAccessExpiredError(err);
+        if (expiredInfo.isExpired) {
+          setBackendAccessExpired({
+            validadeAcesso: expiredInfo.validadeAcesso,
+            message: expiredInfo.message,
+          });
+        }
       }
     })();
-  }, [course, enrollmentId, currentActivityKey]);
+  }, [course, enrollmentId, currentActivityKey, isEnrollmentExpired]);
 
   /**
    * handleActivityChange
@@ -800,8 +828,56 @@ export default function StudentCourse({ fetchVariant = 'public' }: { fetchVarian
                   </Button>
                 )}
               </div>
+            ) : isEnrollmentExpired ? (
+              <div className="flex flex-col items-center justify-center text-center px-6 py-16 md:py-24">
+                <div className="h-16 w-16 rounded-2xl bg-red-100 dark:bg-red-950/40 text-red-600 dark:text-red-400 flex items-center justify-center mb-5 border border-red-200 dark:border-red-900/60">
+                  <ShieldAlert className="h-8 w-8" />
+                </div>
+                <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-100">
+                  Acesso ao curso expirado
+                </h2>
+                <p className="mt-2 max-w-lg text-sm md:text-base text-muted-foreground leading-relaxed">
+                  {backendAccessExpired?.message || (
+                    <>
+                      O prazo de acesso para a sua matrícula neste curso expirou
+                      {expiredDateLabel ? <> em <strong className="text-foreground">{expiredDateLabel}</strong></> : null}.
+                      Por segurança, o conteúdo das aulas e o registro de progresso ficam bloqueados até a renovação do acesso.
+                    </>
+                  )}
+                </p>
+                <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+                  <Button
+                    variant="outline"
+                    onClick={() => navigate('/aluno/cursos')}
+                    className="gap-2"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    Voltar para Meus Cursos
+                  </Button>
+                  {supportWhatsAppUrl && (
+                    <Button
+                      asChild
+                      className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white"
+                    >
+                      <a href={supportWhatsAppUrl} target="_blank" rel="noopener noreferrer">
+                        <MessageCircle className="h-4 w-4" />
+                        Falar com o suporte
+                      </a>
+                    </Button>
+                  )}
+                </div>
+              </div>
             ) : (
               <>
+                {isStudent && accessState.status === 'expiring_soon' && accessState.daysRemaining !== null && accessState.daysRemaining <= 15 && accessState.formattedDate && (
+                  <div className="flex items-center gap-2 px-4 py-2 bg-amber-50 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-900/60 text-amber-800 dark:text-amber-200 text-xs font-medium">
+                    <CalendarClock className="h-4 w-4 shrink-0" />
+                    <span>
+                      Seu acesso a este curso expira em <strong>{accessState.formattedDate}</strong>
+                      {accessState.daysRemaining === 0 ? ' (hoje às 23:59).' : ` (${accessState.daysRemaining} dia${accessState.daysRemaining === 1 ? '' : 's'} restante${accessState.daysRemaining === 1 ? '' : 's'}).`}
+                    </span>
+                  </div>
+                )}
                 {/**
                  * CourseContentViewer
                  * pt-BR: Passa `enrollmentId` para que o salvamento de progresso envie `id_matricula`.
@@ -814,6 +890,7 @@ export default function StudentCourse({ fetchVariant = 'public' }: { fetchVarian
                     enrollmentId={enrollmentId}
                     isFocusMode={isFocusMode}
                     onToggleFocusMode={toggleFocusMode}
+                    onAccessExpired={(info) => setBackendAccessExpired(info)}
                   />
                 </div>
               </>

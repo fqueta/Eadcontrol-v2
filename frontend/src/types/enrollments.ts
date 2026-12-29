@@ -87,5 +87,28 @@ export interface EnrollmentsListParams {
   per_page?: number;
   search?: string;
   sort?: string;
+  access_status?: string;
   [key: string]: any;
+}
+
+export interface BulkAccessValidityPayload {
+  mode: 'set_date' | 'extend_days' | 'clear_lifetime';
+  validade_acesso?: string | null;
+  days?: number;
+  scope: 'ids' | 'expired' | 'filtered' | 'all';
+  ids?: number[];
+  id_curso?: number;
+  id_turma?: number;
+  situacao_id?: string | number;
+  situacao?: string;
+  search?: string;
+  student?: string;
+  access_status?: string;
+}
+
+export interface BulkAccessValidityResponse {
+  updated_count: number;
+  mode: string;
+  validade_acesso?: string | null;
+  message: string;
 }

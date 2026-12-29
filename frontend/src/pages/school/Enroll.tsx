@@ -29,7 +29,9 @@ import { useQuery, useMutation } from '@tanstack/react-query';
 import { coursesService } from '@/services/coursesService';
 import { useTurmasList } from '@/hooks/turmas';
 import { useDebounce } from '@/hooks/useDebounce';
-import { useEnrollmentsList, useDeleteEnrollment, useUpdateEnrollment } from '@/hooks/enrollments';
+import { useEnrollmentsList, useDeleteEnrollment, useUpdateEnrollment, useBulkUpdateAccessValidity } from '@/hooks/enrollments';
+import { getAccessValidityState, extractIsoDate, formatIsoDateBR } from '@/lib/enrollmentAccess';
+import { CalendarDays, ShieldCheck, ShieldAlert } from 'lucide-react';
 import { useEnrollmentSituationsList } from '@/hooks/enrollmentSituations';
 import { enrollmentsService } from '@/services/enrollmentsService';
 import { toast } from '@/hooks/use-toast';
@@ -77,6 +79,20 @@ export default function Enroll() {
   const [classSearch, setClassSearch] = useState('');
   const [selectedSituationId, setSelectedSituationId] = useState<string>('');
   const [certificateFilter, setCertificateFilter] = useState<string>('');
+  const [accessStatusFilter, setAccessStatusFilter] = useState<string>('');
+
+  // Modal rápido de validade individual
+  const [quickValidityOpen, setQuickValidityOpen] = useState(false);
+  const [quickValidityTarget, setQuickValidityTarget] = useState<any | null>(null);
+  const [quickValidityDate, setQuickValidityDate] = useState<string>('');
+
+  // Modal de validade em lote
+  const [bulkValidityOpen, setBulkValidityOpen] = useState(false);
+  const [bulkScope, setBulkScope] = useState<'expired' | 'filtered' | 'all'>('expired');
+  const [bulkMode, setBulkMode] = useState<'set_date' | 'extend_days' | 'clear_lifetime'>('set_date');
+  const [bulkDate, setBulkDate] = useState<string>('2028-12-31');
+  const [bulkDays, setBulkDays] = useState<string>('365');
+  const bulkValidityMutation = useBulkUpdateAccessValidity();
 
   /**
    * situationsQuery
@@ -156,6 +172,7 @@ export default function Enroll() {
     setSearch('');
     setSelectedSituationId('');
     setCertificateFilter('');
+    setAccessStatusFilter('');
     setPage(1);
   };
 
@@ -168,6 +185,7 @@ export default function Enroll() {
     student: studentFilter || undefined,
     situacao_id: selectedSituationId || undefined,
     certificate_downloaded: certificateFilter || undefined,
+    access_status: accessStatusFilter || undefined,
   }), [page, perPage, debouncedSearch, selectedCourseId, selectedClassId, studentFilter, selectedSituationId, certificateFilter]);
 
   const { data: enrollmentsResp, isLoading, isFetching, error, refetch } = useEnrollmentsList(listParams, {
@@ -245,8 +263,112 @@ export default function Enroll() {
     if (certificateFilter === 'yes') parts.push('Certificado: Já baixaram');
     if (certificateFilter === 'student') parts.push('Certificado: Baixado pelo aluno');
     if (certificateFilter === 'no') parts.push('Certificado: Não baixaram');
+    if (accessStatusFilter === 'expired') parts.push('Validade: Expirado');
+    if (accessStatusFilter === 'active') parts.push('Validade: Liberado');
+    if (accessStatusFilter === 'expiring_soon') parts.push('Validade: Vencendo em 30 dias');
+    if (accessStatusFilter === 'lifetime') parts.push('Validade: Vitalício');
     if (studentFilter?.trim()) parts.push(`Aluno: ${studentFilter}`);
     return parts.length ? parts.join(' • ') : 'Nenhum filtro aplicado';
+  };
+
+  const formatDateInput = (d: Date) => {
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
+
+  const addMonthsToToday = (months: number) => {
+    const d = new Date();
+    d.setMonth(d.getMonth() + months);
+    return formatDateInput(d);
+  };
+
+  const openQuickValidity = (enroll: any) => {
+    setQuickValidityTarget(enroll);
+    setQuickValidityDate(extractIsoDate(enroll?.validade_acesso) || '');
+    setQuickValidityOpen(true);
+  };
+
+  const handleSaveQuickValidity = (overrideDate?: string | null) => {
+    if (!quickValidityTarget?.id) return;
+    const finalDate = overrideDate !== undefined ? overrideDate : (quickValidityDate || null);
+    updateMutation.mutate(
+      {
+        id: String(quickValidityTarget.id),
+        data: { validade_acesso: finalDate },
+      } as any,
+      {
+        onSuccess: () => {
+          toast({
+            title: 'Validade atualizada',
+            description: finalDate
+              ? `Acesso liberado até ${formatIsoDateBR(finalDate)}.`
+              : 'Acesso alterado para vitalício (sem data limite).',
+          });
+          setQuickValidityOpen(false);
+          setQuickValidityTarget(null);
+        },
+        onError: (err: any) => {
+          toast({
+            title: 'Erro ao atualizar validade',
+            description: err?.message || 'Não foi possível salvar a nova data.',
+            variant: 'destructive',
+          });
+        },
+      }
+    );
+  };
+
+  const handleApplyBulkValidity = () => {
+    const payload: any = {
+      scope: bulkScope,
+      mode: bulkMode,
+    };
+    if (bulkMode === 'set_date') {
+      if (!bulkDate) {
+        toast({ title: 'Data obrigatória', description: 'Informe a data limite desejada.', variant: 'destructive' });
+        return;
+      }
+      payload.validade_acesso = bulkDate;
+    } else if (bulkMode === 'extend_days') {
+      const daysNum = Number(bulkDays);
+      if (!Number.isFinite(daysNum) || daysNum < 1 || daysNum > 3650) {
+        toast({ title: 'Dias inválidos', description: 'Informe um valor entre 1 e 3650 dias.', variant: 'destructive' });
+        return;
+      }
+      payload.days = Math.floor(daysNum);
+    }
+
+    if (bulkScope === 'filtered') {
+      if (selectedCourseId) payload.id_curso = Number(selectedCourseId);
+      if (selectedClassId) payload.id_turma = Number(selectedClassId);
+      if (selectedSituationId) payload.situacao_id = selectedSituationId;
+      if (accessStatusFilter) payload.access_status = accessStatusFilter;
+      if (debouncedSearch) payload.search = debouncedSearch;
+      if (studentFilter) payload.student = studentFilter;
+    } else if (bulkScope === 'expired') {
+      if (selectedCourseId) payload.id_curso = Number(selectedCourseId);
+      if (selectedClassId) payload.id_turma = Number(selectedClassId);
+      if (selectedSituationId) payload.situacao_id = selectedSituationId;
+    }
+
+    bulkValidityMutation.mutate(payload, {
+      onSuccess: (res: any) => {
+        toast({
+          title: 'Validade em lote aplicada',
+          description: res?.message || `${res?.updated_count ?? 0} matrícula(s) atualizada(s).`,
+        });
+        setBulkValidityOpen(false);
+      },
+      onError: (err: any) => {
+        toast({
+          title: 'Erro na atualização em lote',
+          description: err?.body?.message || err?.message || 'Tente novamente.',
+          variant: 'destructive',
+        });
+      },
+    });
   };
 
   return (
@@ -278,6 +400,15 @@ export default function Enroll() {
           >
             <Award className="h-3.5 w-3.5 mr-1" />
             Auditoria Certificados
+          </Button>
+          <Button 
+            variant="outline" 
+            size="sm"
+            onClick={() => setBulkValidityOpen(true)}
+            className="h-9 rounded-lg border-emerald-200 font-bold px-3 hover:bg-emerald-50 text-xs text-emerald-700 hover:text-emerald-800"
+          >
+            <CalendarDays className="h-3.5 w-3.5 mr-1" />
+            Validade em Lote
           </Button>
           <Button 
             variant="outline" 
@@ -333,7 +464,7 @@ export default function Enroll() {
                 <CardTitle className="text-xs font-black tracking-tight">Filtros Avançados</CardTitle>
                 <span className="text-[10px] font-medium text-muted-foreground/70 ml-2">({buildFiltersLegend()})</span>
               </div>
-              {(selectedSituationId || selectedCourseId || selectedClassId || certificateFilter || studentFilter || search) && (
+              {(selectedSituationId || selectedCourseId || selectedClassId || certificateFilter || accessStatusFilter || studentFilter || search) && (
                 <Button variant="ghost" size="sm" className="h-7 px-2.5 rounded-md font-bold text-[11px] text-red-500 hover:text-red-600 hover:bg-red-50 transition-all gap-1" onClick={clearFilters}>
                   <Eraser className="h-3 w-3" />
                   Limpar
@@ -342,7 +473,7 @@ export default function Enroll() {
             </div>
           </CardHeader>
           <CardContent className="px-4 py-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
               {/* Situação */}
               <div className="space-y-1">
                 <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground">Situação</Label>
@@ -417,6 +548,29 @@ export default function Enroll() {
                 </Select>
               </div>
 
+              {/* Validade de Acesso */}
+              <div className="space-y-1">
+                <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground">Validade de Acesso</Label>
+                <Select
+                  value={accessStatusFilter || '__all__'}
+                  onValueChange={(v) => { setAccessStatusFilter(v === '__all__' ? '' : v); setPage(1); }}
+                >
+                  <SelectTrigger className="h-9 rounded-lg border-slate-200 font-bold text-xs">
+                    <div className="flex items-center gap-1.5 truncate">
+                      <CalendarDays className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                      <SelectValue placeholder="Todas" />
+                    </div>
+                  </SelectTrigger>
+                  <SelectContent className="rounded-xl border-slate-200 text-xs">
+                    <SelectItem value="__all__" className="font-bold text-xs">Todas</SelectItem>
+                    <SelectItem value="expired" className="font-bold text-xs text-red-600">Acesso Expirado</SelectItem>
+                    <SelectItem value="active" className="font-bold text-xs text-emerald-700">Acesso Liberado</SelectItem>
+                    <SelectItem value="expiring_soon" className="font-bold text-xs text-amber-700">Vencendo em 30 dias</SelectItem>
+                    <SelectItem value="lifetime" className="font-bold text-xs">Vitalício (Sem data)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
               {/* Aluno */}
               <div className="space-y-1">
                 <Label className="text-[10px] font-black uppercase tracking-wider text-muted-foreground">Identificação do Aluno</Label>
@@ -459,6 +613,7 @@ export default function Enroll() {
               navigate(`/admin/sales/proposals/edit/${String(enroll.id)}${query}`, { state: { returnTo } });
             }}
             onGenerateCertificate={(enroll: any) => navigate(`/admin/school/certificados/gerar?id=${String(enroll?.id ?? '')}`)}
+            onEditAccessValidity={openQuickValidity}
             onDelete={(enroll: any) => { setSelected(enroll); setDeleteOpen(true); }}
             onToggleActive={(enroll: any, isActive: boolean) => {
               updateMutation.mutate({
@@ -606,6 +761,172 @@ export default function Enroll() {
           </div>
           <div className="flex justify-end pt-2 border-t">
             <Button variant="outline" onClick={() => setTrashOpen(false)}>Fechar</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Rápido de Validade Individual */}
+      <Dialog open={quickValidityOpen} onOpenChange={setQuickValidityOpen}>
+        <DialogContent className="sm:max-w-[460px] rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg font-black">
+              <CalendarDays className="h-5 w-5 text-primary" />
+              Validade de Acesso
+            </DialogTitle>
+            <DialogDescription>
+              {quickValidityTarget ? (
+                <>
+                  Aluno: <strong className="text-foreground">{quickValidityTarget.cliente_nome || quickValidityTarget.student_name || '-'}</strong>
+                  <br />
+                  Curso: <strong className="text-foreground">{quickValidityTarget.curso_nome || quickValidityTarget.curso_titulo || '-'}</strong>
+                </>
+              ) : 'Selecione a nova data limite de acesso.'}
+            </DialogDescription>
+          </DialogHeader>
+
+          {quickValidityTarget && (() => {
+            const st = getAccessValidityState(quickValidityTarget?.validade_acesso);
+            return (
+              <div className="space-y-4 py-2">
+                <div className="flex items-center justify-between rounded-xl border p-3 bg-slate-50 dark:bg-slate-900">
+                  <span className="text-xs font-bold text-muted-foreground uppercase">Status atual</span>
+                  {st.status === 'expired' ? (
+                    <Badge className="bg-red-100 text-red-700 border border-red-200 gap-1">
+                      <ShieldAlert className="h-3 w-3" /> Expirado em {st.formattedDate}
+                    </Badge>
+                  ) : st.status === 'lifetime' ? (
+                    <Badge variant="outline" className="gap-1">Vitalício</Badge>
+                  ) : (
+                    <Badge className="bg-emerald-100 text-emerald-700 border border-emerald-200 gap-1">
+                      <ShieldCheck className="h-3 w-3" /> Até {st.formattedDate}
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Nova data limite (válida até 23:59)</Label>
+                  <Input
+                    type="date"
+                    value={quickValidityDate}
+                    onChange={(e) => setQuickValidityDate(e.target.value)}
+                    className="h-10 rounded-xl font-medium"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-muted-foreground">Atalhos rápidos</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button type="button" size="sm" variant="outline" className="h-7 text-xs rounded-lg" onClick={() => setQuickValidityDate(addMonthsToToday(6))}>+6 meses</Button>
+                    <Button type="button" size="sm" variant="outline" className="h-7 text-xs rounded-lg" onClick={() => setQuickValidityDate(addMonthsToToday(12))}>+1 ano</Button>
+                    <Button type="button" size="sm" variant="outline" className="h-7 text-xs rounded-lg" onClick={() => setQuickValidityDate('2027-12-31')}>31/12/2027</Button>
+                    <Button type="button" size="sm" variant="outline" className="h-7 text-xs rounded-lg" onClick={() => setQuickValidityDate('2028-12-31')}>31/12/2028</Button>
+                    <Button type="button" size="sm" variant="ghost" className="h-7 text-xs rounded-lg text-slate-600" onClick={() => handleSaveQuickValidity(null)} disabled={updateMutation.isPending}>
+                      Tornar Vitalício
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-3 border-t">
+                  <Button type="button" variant="outline" onClick={() => setQuickValidityOpen(false)}>Cancelar</Button>
+                  <Button type="button" onClick={() => handleSaveQuickValidity()} disabled={updateMutation.isPending}>
+                    {updateMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : null}
+                    Salvar Validade
+                  </Button>
+                </div>
+              </div>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal de Validade em Lote */}
+      <Dialog open={bulkValidityOpen} onOpenChange={setBulkValidityOpen}>
+        <DialogContent className="sm:max-w-[540px] rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg font-black">
+              <CalendarDays className="h-5 w-5 text-emerald-600" />
+              Atualizar Validade de Acesso em Lote
+            </DialogTitle>
+            <DialogDescription>
+              Aplique uma nova data de vencimento, adicione dias ou libere acesso vitalício para várias matrículas de uma vez.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Quem será atualizado?</Label>
+              <Select value={bulkScope} onValueChange={(v) => setBulkScope(v as any)}>
+                <SelectTrigger className="h-10 rounded-xl font-semibold text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="expired">Somente matrículas expiradas (respeita curso/turma/situação selecionados)</SelectItem>
+                  <SelectItem value="filtered">Todas as matrículas dos filtros atuais</SelectItem>
+                  <SelectItem value="all">Todas as matrículas não excluídas do sistema</SelectItem>
+                </SelectContent>
+              </Select>
+              {bulkScope === 'filtered' && (
+                <p className="text-[11px] text-muted-foreground">Filtros ativos: {buildFiltersLegend()}</p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Qual ação aplicar?</Label>
+              <Select value={bulkMode} onValueChange={(v) => setBulkMode(v as any)}>
+                <SelectTrigger className="h-10 rounded-xl font-semibold text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="set_date">Definir data fixa de validade</SelectItem>
+                  <SelectItem value="extend_days">Adicionar dias (a partir de hoje ou da validade atual)</SelectItem>
+                  <SelectItem value="clear_lifetime">Tornar vitalício (remover data limite)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {bulkMode === 'set_date' && (
+              <div className="space-y-2">
+                <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Data limite</Label>
+                <Input type="date" value={bulkDate} onChange={(e) => setBulkDate(e.target.value)} className="h-10 rounded-xl font-medium" />
+                <div className="flex flex-wrap gap-1.5">
+                  <Button type="button" size="sm" variant="outline" className="h-7 text-xs rounded-lg" onClick={() => setBulkDate('2026-12-31')}>31/12/2026</Button>
+                  <Button type="button" size="sm" variant="outline" className="h-7 text-xs rounded-lg" onClick={() => setBulkDate('2027-12-31')}>31/12/2027</Button>
+                  <Button type="button" size="sm" variant="outline" className="h-7 text-xs rounded-lg" onClick={() => setBulkDate('2028-12-31')}>31/12/2028</Button>
+                </div>
+              </div>
+            )}
+
+            {bulkMode === 'extend_days' && (
+              <div className="space-y-2">
+                <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Quantidade de dias</Label>
+                <Input type="number" min={1} max={3650} value={bulkDays} onChange={(e) => setBulkDays(e.target.value)} className="h-10 rounded-xl font-medium" />
+                <div className="flex flex-wrap gap-1.5">
+                  <Button type="button" size="sm" variant="outline" className="h-7 text-xs rounded-lg" onClick={() => setBulkDays('90')}>+90 dias</Button>
+                  <Button type="button" size="sm" variant="outline" className="h-7 text-xs rounded-lg" onClick={() => setBulkDays('180')}>+180 dias</Button>
+                  <Button type="button" size="sm" variant="outline" className="h-7 text-xs rounded-lg" onClick={() => setBulkDays('365')}>+1 ano (365d)</Button>
+                  <Button type="button" size="sm" variant="outline" className="h-7 text-xs rounded-lg" onClick={() => setBulkDays('730')}>+2 anos (730d)</Button>
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-900/60 p-3 text-xs text-amber-800 dark:text-amber-200">
+              {bulkMode === 'set_date' && `As matrículas selecionadas terão acesso válido até ${formatIsoDateBR(bulkDate) || bulkDate} às 23:59.`}
+              {bulkMode === 'extend_days' && `Será adicionado ${bulkDays || 0} dia(s) ao maior valor entre hoje e a validade atual de cada matrícula.`}
+              {bulkMode === 'clear_lifetime' && 'As matrículas selecionadas ficarão sem data limite de acesso (vitalício).'}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t">
+              <Button type="button" variant="outline" onClick={() => setBulkValidityOpen(false)}>Cancelar</Button>
+              <Button
+                type="button"
+                onClick={handleApplyBulkValidity}
+                disabled={bulkValidityMutation.isPending}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              >
+                {bulkValidityMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-1.5" /> : null}
+                Aplicar em Lote
+              </Button>
+            </div>
           </div>
         </DialogContent>
       </Dialog>

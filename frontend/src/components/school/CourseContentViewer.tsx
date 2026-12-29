@@ -30,6 +30,7 @@ import { useAnalytics } from '@/hooks/useAnalytics';
 import { CustomVideoPlayer } from '@/components/common/CustomVideoPlayer';
 import { resolveEadControlPlayUrl } from './components/CourseActivityItem';
 import { getTenantApiUrl, getVersionApi } from '@/lib/qlib';
+import { extractAccessExpiredError } from '@/lib/enrollmentAccess';
 
 /**
  * VideoDescriptionToggle
@@ -651,12 +652,14 @@ export default function CourseContentViewer({
   enrollmentId,
   isFocusMode = false,
   onToggleFocusMode,
+  onAccessExpired,
 }: { 
   course: any; 
   onActivityChange?: (activity: any) => void; 
   enrollmentId?: string | number;
   isFocusMode?: boolean;
   onToggleFocusMode?: () => void;
+  onAccessExpired?: (info: { validadeAcesso?: string | null; message?: string }) => void;
 }) {
   const { trackEvent } = useAnalytics();
   /**
@@ -1593,7 +1596,48 @@ function htmlEquals(a: string, b: string): boolean {
    */
   const lastKnownTimeRef = useRef<number>(0);
   const saveVideoProgressOnPauseRef = useRef<(seconds: number) => void>(() => {});
+  const completingActivityRef = useRef<string | null>(null);
+  const expiredNotifiedRef = useRef<boolean>(false);
   const [currentPlaybackStartTime, setCurrentPlaybackStartTime] = useState<number>(0);
+
+  const handleProgressWriteError = (err: any, fallbackMessage: string) => {
+    const expiredInfo = extractAccessExpiredError(err);
+    if (expiredInfo.isExpired) {
+      if (!expiredNotifiedRef.current) {
+        expiredNotifiedRef.current = true;
+        toast({
+          title: 'Acesso expirado',
+          description: expiredInfo.message || 'O prazo de acesso desta matrícula expirou. Seu progresso não pôde ser salvo.',
+          variant: 'destructive',
+        });
+      }
+      onAccessExpired?.({
+        validadeAcesso: expiredInfo.validadeAcesso,
+        message: expiredInfo.message,
+      });
+      return;
+    }
+    toast({
+      title: 'Erro ao salvar progresso',
+      description: fallbackMessage,
+      variant: 'destructive',
+    });
+  };
+
+  const setActivityCompletionLocal = (activityId: string | number, completed: boolean) => {
+    setCompletedIds((prev) => {
+      const next = new Set<string | number>(prev);
+      const sid = String(activityId);
+      if (completed) {
+        next.add(sid);
+      } else {
+        next.delete(sid);
+      }
+      try { localStorage.setItem(storageKey, JSON.stringify(Array.from(next))); } catch {}
+      return next;
+    });
+  };
+
   /* 
    * pt-BR: Função de conclusão movida para o escopo do componente para acesso no JSX.
    * en-US: Completion function moved to component scope for JSX access.
@@ -1610,6 +1654,9 @@ function htmlEquals(a: string, b: string): boolean {
     if (String(activeActivityIdRef.current) !== String(aid)) return;
     if (endedMarkedRef.current) return;
     endedMarkedRef.current = true;
+    const sid = String(aid);
+    const wasCompleted = completedIds.has(sid) || completedIds.has(aid);
+    completingActivityRef.current = sid;
     try {
       const id = aid;
       const metaSecs = Math.round(Number(toSeconds(a?.duracao ?? a?.duration, String(a?.unidade_duracao ?? a?.type_duration))) || 0);
@@ -1617,15 +1664,7 @@ function htmlEquals(a: string, b: string): boolean {
       const secondsPayload = playerSecs || metaSecs || 0;
       const configPayload = score !== undefined ? { score } : {};
       
-      setCompletedIds((prev) => {
-        const next = new Set<string | number>(prev);
-        const sid = String(id);
-        if (!next.has(sid)) {
-          next.add(sid);
-          try { localStorage.setItem(storageKey, JSON.stringify(Array.from(next))); } catch {}
-        }
-        return next;
-      });
+      setActivityCompletionLocal(id, true);
       await progressService.toggleActivityCompletion({
         course_id: cid,
         module_id: modules[mi]?.module_id ?? modules[mi]?.id,
@@ -1638,10 +1677,18 @@ function htmlEquals(a: string, b: string): boolean {
       // pt-BR: Atualiza currículo para refletir nota e conclusão.
       // en-US: Refresh curriculum to reflect grade and completion.
       fetchCurriculum();
-    } catch {}
-    // pt-BR: Avança para a próxima atividade não concluída (apenas uma vez)
-    // en-US: Advance to the next not-completed activity (single jump)
-    navigateToNextUncompleted();
+      // pt-BR: Avança para a próxima atividade não concluída apenas após sucesso na API.
+      // en-US: Advance to the next not-completed activity only after API success.
+      navigateToNextUncompleted();
+    } catch (err) {
+      setActivityCompletionLocal(aid, wasCompleted);
+      endedMarkedRef.current = false;
+      handleProgressWriteError(err, 'Não foi possível salvar a conclusão da atividade. Tente novamente.');
+    } finally {
+      if (completingActivityRef.current === sid) {
+        completingActivityRef.current = null;
+      }
+    }
   };
   
   const positionKey = (cid: any, aid: any) => `course_video_pos_${cid}_${aid}`;
@@ -1730,6 +1777,7 @@ function htmlEquals(a: string, b: string): boolean {
       const intervalPassed = now - lastSentAt >= intervalMs;
       const shouldSend = force || (intervalPassed && movedEnough);
       if (!shouldSend || sending) return;
+      if (completingActivityRef.current === String(aid)) return;
 
       try {
         sending = true;
@@ -1743,7 +1791,23 @@ function htmlEquals(a: string, b: string): boolean {
         lastSentAt = now;
         lastSentPosSec = Math.floor(seconds);
         try { localStorage.setItem(positionKey(cid, aid), String(Math.floor(seconds))); } catch {}
-      } catch {
+      } catch (err) {
+        const expiredInfo = extractAccessExpiredError(err);
+        if (expiredInfo.isExpired) {
+          if (!expiredNotifiedRef.current) {
+            expiredNotifiedRef.current = true;
+            toast({
+              title: 'Acesso expirado',
+              description: expiredInfo.message || 'O prazo de acesso desta matrícula expirou. Seu progresso não pôde ser salvo.',
+              variant: 'destructive',
+            });
+          }
+          onAccessExpired?.({
+            validadeAcesso: expiredInfo.validadeAcesso,
+            message: expiredInfo.message,
+          });
+          return;
+        }
         // Fallback local se API falhar
         try { localStorage.setItem(positionKey(cid, aid), String(Math.floor(seconds))); } catch {}
       } finally {
@@ -1806,17 +1870,12 @@ function htmlEquals(a: string, b: string): boolean {
       if (String(activeActivityIdRef.current) !== String(aid)) return;
       if (endedMarkedRef.current) return;
       endedMarkedRef.current = true;
+      const sid = String(aid);
+      const wasCompleted = completedIds.has(sid) || completedIds.has(aid);
+      completingActivityRef.current = sid;
       try {
         const id = aid;
-        setCompletedIds((prev) => {
-          const next = new Set<string | number>(prev);
-          const sid = String(id);
-          if (!next.has(sid)) {
-            next.add(sid);
-            try { localStorage.setItem(storageKey, JSON.stringify(Array.from(next))); } catch {}
-          }
-          return next;
-        });
+        setActivityCompletionLocal(id, true);
         await progressService.toggleActivityCompletion({
           course_id: cid,
           module_id: modules[mi]?.module_id ?? modules[mi]?.id,
@@ -1834,8 +1893,26 @@ function htmlEquals(a: string, b: string): boolean {
         setTimeout(() => {
           navigateToNextUncompleted();
         }, 500);
-      } catch {}
+      } catch (err) {
+        setActivityCompletionLocal(aid, wasCompleted);
+        endedMarkedRef.current = false;
+        handleProgressWriteError(err, 'Não foi possível salvar a conclusão desta atividade. Tente novamente.');
+      } finally {
+        if (completingActivityRef.current === sid) {
+          completingActivityRef.current = null;
+        }
+      }
     };
+
+    // fetch API position once (reused by YouTube onReady and early playback state)
+    const earlyPositionPromise = progressService
+      .getPlaybackPosition(cid, aid, enrollmentId)
+      .then((apiRes) => {
+        savedApi = Number(apiRes?.seconds || 0) || 0;
+        setPlaybackExists(Boolean(apiRes?.exists === true));
+        return apiRes;
+      })
+      .catch(() => null);
 
     /**
      * initYouTube
@@ -1871,13 +1948,9 @@ function htmlEquals(a: string, b: string): boolean {
         events: {
           onReady: async () => {
             try {
-              // pt-BR: Inclui id_matricula quando disponível.
-              // en-US: Include id_matricula when available.
-              const apiRes = await progressService.getPlaybackPosition(cid, aid, enrollmentId);
-              savedApi = Number(apiRes?.seconds || 0) || 0;
-              // pt-BR: Atualiza flag de “Retomar” baseada na API.
-              // en-US: Update “Resume” flag based on API.
-              setPlaybackExists(Boolean(apiRes?.exists === true));
+              // pt-BR: Reutiliza a chamada antecipada de posição para evitar requisições duplicadas.
+              // en-US: Reuse early position fetch to avoid duplicate HTTP requests.
+              await earlyPositionPromise;
             } catch {}
             const lastSecs = String(lastProgressRef.current?.activityId) === String(aid)
               ? Number(lastProgressRef.current?.seconds || 0) || 0
@@ -1997,17 +2070,12 @@ function htmlEquals(a: string, b: string): boolean {
           if (String(activeActivityIdRef.current) !== String(aid)) return;
           if (!endedMarkedRef.current) {
             endedMarkedRef.current = true;
+            const sid = String(aid);
+            const wasCompleted = completedIds.has(sid) || completedIds.has(aid);
+            completingActivityRef.current = sid;
             try {
               const id = aid;
-              setCompletedIds((prev) => {
-                const next = new Set<string | number>(prev);
-                const sid = String(id);
-                if (!next.has(sid)) {
-                  next.add(sid);
-                  try { localStorage.setItem(storageKey, JSON.stringify(Array.from(next))); } catch {}
-                }
-                return next;
-              });
+              setActivityCompletionLocal(id, true);
               await progressService.toggleActivityCompletion({
                 course_id: cid,
                 module_id: modules[mi]?.module_id ?? modules[mi]?.id,
@@ -2016,10 +2084,19 @@ function htmlEquals(a: string, b: string): boolean {
                 seconds: Math.round(Number(durationRef.current || 0) || 0),
                 id_matricula: enrollmentId,
               });
-          } catch {}
-            // pt-BR: Avança para a próxima NÃO concluída
-            // en-US: Advance to next NOT completed
-            navigateToNextUncompleted();
+              fetchCurriculum();
+              // pt-BR: Avança para a próxima NÃO concluída apenas após sucesso
+              // en-US: Advance to next NOT completed only after success
+              navigateToNextUncompleted();
+            } catch (err) {
+              setActivityCompletionLocal(aid, wasCompleted);
+              endedMarkedRef.current = false;
+              handleProgressWriteError(err, 'Não foi possível salvar a conclusão do vídeo. Tente novamente.');
+            } finally {
+              if (completingActivityRef.current === sid) {
+                completingActivityRef.current = null;
+              }
+            }
           }
         });
 
@@ -2082,17 +2159,12 @@ function htmlEquals(a: string, b: string): boolean {
               if (!endedMarkedRef.current) {
                 endedMarkedRef.current = true;
                 (async () => {
+                  const sid = String(aid);
+                  const wasCompleted = completedIds.has(sid) || completedIds.has(aid);
+                  completingActivityRef.current = sid;
                   try {
                     const id = aid;
-                    setCompletedIds((prev) => {
-                      const next = new Set<string | number>(prev);
-                      const sid = String(id);
-                      if (!next.has(sid)) {
-                        next.add(sid);
-                        try { localStorage.setItem(storageKey, JSON.stringify(Array.from(next))); } catch {}
-                      }
-                      return next;
-                    });
+                    setActivityCompletionLocal(id, true);
                     await progressService.toggleActivityCompletion({
                       course_id: cid,
                       module_id: modules[mi]?.module_id ?? modules[mi]?.id,
@@ -2101,10 +2173,19 @@ function htmlEquals(a: string, b: string): boolean {
                       seconds: Math.round(Number(durationRef.current || 0) || 0),
                       id_matricula: enrollmentId,
                     });
-                  } catch {}
-                  // pt-BR: Avança para a próxima NÃO concluída
-                  // en-US: Advance to next NOT completed
-                  navigateToNextUncompleted();
+                    fetchCurriculum();
+                    // pt-BR: Avança para a próxima NÃO concluída apenas após sucesso
+                    // en-US: Advance to next NOT completed only after success
+                    navigateToNextUncompleted();
+                  } catch (err) {
+                    setActivityCompletionLocal(aid, wasCompleted);
+                    endedMarkedRef.current = false;
+                    handleProgressWriteError(err, 'Não foi possível salvar a conclusão do vídeo. Tente novamente.');
+                  } finally {
+                    if (completingActivityRef.current === sid) {
+                      completingActivityRef.current = null;
+                    }
+                  }
                 })();
               }
             }
@@ -2117,14 +2198,10 @@ function htmlEquals(a: string, b: string): boolean {
       }
     };
 
-    // fetch API position early (non-blocking) to prefer server state
+    // Reuse early API position promise to update initial playback time
     (async () => {
       try {
-        const apiRes = await progressService.getPlaybackPosition(cid, aid, enrollmentId);
-        savedApi = Number(apiRes?.seconds || 0) || 0;
-        // pt-BR: Atualiza flag de “Retomar” baseada na API (carregamento antecipado).
-        // en-US: Update “Resume” flag based on API (early fetch).
-        setPlaybackExists(Boolean(apiRes?.exists === true));
+        await earlyPositionPromise;
         const lastSecs = String(lastProgressRef.current?.activityId) === String(aid)
           ? Number(lastProgressRef.current?.seconds || 0) || 0
           : 0;
@@ -2239,17 +2316,12 @@ function htmlEquals(a: string, b: string): boolean {
         if (!endedMarkedRef.current) {
           endedMarkedRef.current = true;
           (async () => {
+            const sid = String(aid);
+            const wasCompleted = completedIds.has(sid) || completedIds.has(aid);
+            completingActivityRef.current = sid;
             try {
               const id = aid;
-              setCompletedIds((prev) => {
-                const next = new Set<string | number>(prev);
-                const sid = String(id);
-                if (!next.has(sid)) {
-                  next.add(sid);
-                  try { localStorage.setItem(storageKey, JSON.stringify(Array.from(next))); } catch {}
-                }
-                return next;
-              });
+              setActivityCompletionLocal(id, true);
               await progressService.toggleActivityCompletion({
                 course_id: cid,
                 module_id: modules[mi]?.module_id ?? modules[mi]?.id,
@@ -2258,10 +2330,19 @@ function htmlEquals(a: string, b: string): boolean {
                 seconds: Math.round(Number(durationRef.current || 0) || 0),
                 id_matricula: enrollmentId,
               });
-            } catch {}
-            // pt-BR: Avança para a próxima NÃO concluída
-            // en-US: Advance to next NOT completed
-            navigateToNextUncompleted();
+              fetchCurriculum();
+              // pt-BR: Avança para a próxima NÃO concluída apenas após sucesso
+              // en-US: Advance to next NOT completed only after success
+              navigateToNextUncompleted();
+            } catch (err) {
+              setActivityCompletionLocal(aid, wasCompleted);
+              endedMarkedRef.current = false;
+              handleProgressWriteError(err, 'Não foi possível salvar a conclusão do vídeo. Tente novamente.');
+            } finally {
+              if (completingActivityRef.current === sid) {
+                completingActivityRef.current = null;
+              }
+            }
           })();
         }
       };
@@ -2564,15 +2645,11 @@ function htmlEquals(a: string, b: string): boolean {
   const toggleCompleted = async (a: any, mi: number, ai: number) => {
     if (!allowManualCompletion) return;
     const id = a?.id ?? a?.activity_id ?? `${mi}-${ai}`;
-    let nowCompleted = false;
-    setCompletedIds((prev) => {
-      const next = new Set<string | number>(prev);
-      const sid = String(id);
-      nowCompleted = !next.has(sid);
-      if (nowCompleted) next.add(sid); else next.delete(sid);
-      try { localStorage.setItem(storageKey, JSON.stringify(Array.from(next))); } catch {}
-      return next;
-    });
+    const sid = String(id);
+    const wasCompleted = completedIds.has(sid) || completedIds.has(id);
+    const nowCompleted = !wasCompleted;
+    setActivityCompletionLocal(id, nowCompleted);
+    completingActivityRef.current = sid;
     try {
       const metaSecs = Math.round(Number(toSeconds(a?.duracao ?? a?.duration, String(a?.unidade_duracao ?? a?.type_duration))) || 0);
       const playerSecs = Math.round(Number(durationRef.current || 0) || 0);
@@ -2589,7 +2666,14 @@ function htmlEquals(a: string, b: string): boolean {
         // en-US: Sends id_matricula when available for attendance.
         id_matricula: enrollmentId,
       });
-    } catch {}
+    } catch (err) {
+      setActivityCompletionLocal(id, wasCompleted);
+      handleProgressWriteError(err, 'Não foi possível atualizar o status de conclusão. Tente novamente.');
+    } finally {
+      if (completingActivityRef.current === sid) {
+        completingActivityRef.current = null;
+      }
+    }
   };
 
   /**

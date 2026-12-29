@@ -291,8 +291,9 @@ Route::name('api.')->prefix('v1')->middleware([
             'tracking' => 'id'
         ]])->only(['index', 'store', 'destroy']);
         // Rotas para matriculas
-        // trash deve vir ANTES do apiResource para evitar que "trash" seja interpretado como {id}
+        // trash e bulk devem vir ANTES do apiResource para evitar captura por {id}
         Route::get('matriculas/trash', [\App\Http\Controllers\api\MatriculaController::class, 'trash'])->name('matriculas.trash');
+        Route::post('matriculas/bulk-access-validity', [\App\Http\Controllers\api\MatriculaController::class, 'bulkUpdateAccessValidity'])->name('matriculas.bulk-access-validity');
         Route::apiResource('matriculas', \App\Http\Controllers\api\MatriculaController::class, ['parameters' => [
             'matriculas' => 'id'
         ]]);

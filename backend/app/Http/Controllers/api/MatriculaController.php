@@ -77,6 +77,7 @@ class MatriculaController extends Controller
             'curso_nome' => 'cursos.nome',
             'turma_nome' => 'turmas.nome',
             'cliente_nome' => 'users.name',
+            'validade_acesso' => 'matriculas.validade_acesso',
             default => $orderBy,
         };
 
@@ -196,6 +197,11 @@ class MatriculaController extends Controller
                       ->orWhere('users.email', 'like', "%$studentTerm%");
                 });
             }
+        }
+
+        // Filtro por status de validade de acesso
+        if ($request->filled('access_status')) {
+            $this->applyAccessStatusFilter($query, (string) $request->input('access_status'));
         }
 
         // Filtro por status de download do certificado
@@ -497,6 +503,7 @@ class MatriculaController extends Controller
             'subtotal' => ['nullable', 'numeric'],
             'total' => ['nullable', 'numeric'],
             'orc'   => ['nullable', 'array'],
+            'validade_acesso' => ['nullable', 'date'],
             // Parcelamentos vinculados ao curso da matrícula (máximo 2)
             'parcelamento_ids' => ['nullable', 'array', 'max:2'],
             'parcelamento_ids.*' => ['integer', 'exists:parcelamentos,id'],
@@ -562,7 +569,7 @@ class MatriculaController extends Controller
             unset($data['etapa']);
         }
         // strings vazias -> null para campos numéricos e chaveados
-        foreach (['status','ativo','stage_id','funnel_id','situacao_id'] as $k) {
+        foreach (['status','ativo','stage_id','funnel_id','situacao_id','validade_acesso'] as $k) {
             if (array_key_exists($k, $data) && is_string($data[$k]) && trim($data[$k]) === '') {
                 $data[$k] = null;
             }
@@ -1646,5 +1653,202 @@ class MatriculaController extends Controller
             ->orderByDesc('created_at')
             ->paginate($perPage);
         return response()->json($logs);
+    }
+
+    /**
+     * Aplica filtro de validade de acesso na query de matrículas.
+     */
+    private function applyAccessStatusFilter($query, string $accessStatus): void
+    {
+        $status = strtolower(trim($accessStatus));
+        $today = now()->toDateString();
+
+        if ($status === 'expired') {
+            $query->whereNotNull('matriculas.validade_acesso')
+                ->whereDate('matriculas.validade_acesso', '<', $today);
+        } elseif ($status === 'expiring_soon') {
+            $query->whereNotNull('matriculas.validade_acesso')
+                ->whereDate('matriculas.validade_acesso', '>=', $today)
+                ->whereDate('matriculas.validade_acesso', '<=', now()->addDays(30)->toDateString());
+        } elseif ($status === 'active') {
+            $query->where(function ($q) use ($today) {
+                $q->whereNull('matriculas.validade_acesso')
+                    ->orWhereDate('matriculas.validade_acesso', '>=', $today);
+            });
+        } elseif ($status === 'lifetime') {
+            $query->whereNull('matriculas.validade_acesso');
+        }
+    }
+
+    /**
+     * Atualiza validade_acesso em lote (por IDs, expiradas, filtros atuais ou todas).
+     */
+    public function bulkUpdateAccessValidity(Request $request)
+    {
+        $user = $request->user();
+        if (!$user || $this->isClient($user) || !$this->permissionService->isHasPermission('edit')) {
+            return response()->json(['error' => 'Acesso negado'], 403);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'mode' => ['required', Rule::in(['set_date', 'extend_days', 'clear_lifetime'])],
+            'validade_acesso' => ['required_if:mode,set_date', 'nullable', 'date'],
+            'days' => ['required_if:mode,extend_days', 'nullable', 'integer', 'min:1', 'max:3650'],
+            'scope' => ['required', Rule::in(['ids', 'expired', 'filtered', 'all'])],
+            'ids' => ['required_if:scope,ids', 'array', 'min:1'],
+            'ids.*' => ['integer'],
+            'id_curso' => ['nullable', 'integer'],
+            'id_turma' => ['nullable', 'integer'],
+            'situacao_id' => ['nullable'],
+            'situacao' => ['nullable', 'string'],
+            'search' => ['nullable', 'string'],
+            'student' => ['nullable', 'string'],
+            'access_status' => ['nullable', 'string'],
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'message' => 'Erro de validação',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $validated = $validator->validated();
+        $mode = $validated['mode'];
+        $scope = $validated['scope'];
+
+        $query = Matricula::query();
+
+        if ($scope === 'ids') {
+            $query->whereIn('matriculas.id', $validated['ids']);
+        } elseif ($scope === 'expired') {
+            $this->applyAccessStatusFilter($query, 'expired');
+            foreach (['id_curso', 'id_turma'] as $col) {
+                if (!empty($validated[$col])) {
+                    $query->where('matriculas.' . $col, (int) $validated[$col]);
+                }
+            }
+            if (!empty($validated['situacao_id'])) {
+                $sitVal = $validated['situacao_id'];
+                if (is_array($sitVal)) {
+                    $query->whereIn('matriculas.situacao_id', array_filter($sitVal));
+                } elseif (is_string($sitVal) && str_contains($sitVal, ',')) {
+                    $query->whereIn('matriculas.situacao_id', array_filter(array_map('trim', explode(',', $sitVal))));
+                } else {
+                    $query->where('matriculas.situacao_id', $sitVal);
+                }
+            }
+        } elseif ($scope === 'filtered') {
+            $needsCursosJoin = !empty($validated['search']);
+            $needsUsersJoin = !empty($validated['search']) || !empty($validated['student']);
+            $needsPostsJoin = !empty($validated['situacao']);
+
+            if ($needsCursosJoin) {
+                $query->leftJoin('cursos', 'matriculas.id_curso', '=', 'cursos.id');
+            }
+            if ($needsUsersJoin) {
+                $query->leftJoin('users', 'matriculas.id_cliente', '=', 'users.id');
+            }
+            if ($needsPostsJoin) {
+                $query->leftJoin('posts', 'matriculas.situacao_id', '=', 'posts.ID');
+            }
+
+            if (!empty($validated['situacao'])) {
+                if ($validated['situacao'] === 'mat') {
+                    if (empty($validated['situacao_id'])) {
+                        $query->where('posts.post_name', '!=', 'int');
+                    }
+                } else {
+                    $query->where('posts.post_name', $validated['situacao']);
+                }
+            }
+            if (!empty($validated['situacao_id'])) {
+                $sitVal = $validated['situacao_id'];
+                if (is_array($sitVal)) {
+                    $query->whereIn('matriculas.situacao_id', array_filter($sitVal));
+                } elseif (is_string($sitVal) && str_contains($sitVal, ',')) {
+                    $query->whereIn('matriculas.situacao_id', array_filter(array_map('trim', explode(',', $sitVal))));
+                } else {
+                    $query->where('matriculas.situacao_id', $sitVal);
+                }
+            }
+            foreach (['id_curso', 'id_turma'] as $col) {
+                if (!empty($validated[$col])) {
+                    $query->where('matriculas.' . $col, (int) $validated[$col]);
+                }
+            }
+            if (!empty($validated['access_status'])) {
+                $this->applyAccessStatusFilter($query, (string) $validated['access_status']);
+            }
+            if (!empty($validated['search'])) {
+                $search = trim((string) $validated['search']);
+                $query->where(function ($q) use ($search) {
+                    $q->where('matriculas.descricao', 'like', "%{$search}%")
+                        ->orWhere('users.name', 'like', "%{$search}%")
+                        ->orWhere('cursos.nome', 'like', "%{$search}%")
+                        ->orWhere('matriculas.id', 'like', "%{$search}%");
+                });
+            }
+            if (!empty($validated['student'])) {
+                $studentTerm = trim((string) $validated['student']);
+                $query->where(function ($q) use ($studentTerm) {
+                    $q->where('users.name', 'like', "%{$studentTerm}%")
+                        ->orWhere('users.email', 'like', "%{$studentTerm}%");
+                });
+            }
+        } elseif ($scope === 'all' && !empty($validated['situacao'])) {
+            $query->leftJoin('posts', 'matriculas.situacao_id', '=', 'posts.ID');
+            if ($validated['situacao'] === 'mat') {
+                $query->where('posts.post_name', '!=', 'int');
+            } else {
+                $query->where('posts.post_name', $validated['situacao']);
+            }
+        }
+
+        $matchingIds = $query->distinct()->pluck('matriculas.id')->map(fn ($id) => (int) $id)->all();
+        if (empty($matchingIds)) {
+            return response()->json([
+                'updated_count' => 0,
+                'mode' => $mode,
+                'validade_acesso' => $mode === 'set_date' ? \Carbon\Carbon::parse($validated['validade_acesso'])->toDateString() : null,
+                'message' => 'Nenhuma matrícula encontrada para atualização.',
+            ]);
+        }
+
+        $updated = 0;
+        $targetDate = null;
+        $now = now();
+
+        if ($mode === 'set_date') {
+            $targetDate = \Carbon\Carbon::parse($validated['validade_acesso'])->toDateString();
+            foreach (array_chunk($matchingIds, 500) as $chunk) {
+                $updated += Matricula::whereIn('id', $chunk)->update([
+                    'validade_acesso' => $targetDate,
+                    'atualizado' => $now,
+                ]);
+            }
+        } elseif ($mode === 'clear_lifetime') {
+            foreach (array_chunk($matchingIds, 500) as $chunk) {
+                $updated += Matricula::whereIn('id', $chunk)->update([
+                    'validade_acesso' => null,
+                    'atualizado' => $now,
+                ]);
+            }
+        } else {
+            $days = (int) $validated['days'];
+            foreach (array_chunk($matchingIds, 500) as $chunk) {
+                $updated += Matricula::whereIn('id', $chunk)->update([
+                    'validade_acesso' => DB::raw("DATE_ADD(GREATEST(COALESCE(validade_acesso, CURDATE()), CURDATE()), INTERVAL {$days} DAY)"),
+                    'atualizado' => $now,
+                ]);
+            }
+        }
+
+        return response()->json([
+            'updated_count' => $updated,
+            'mode' => $mode,
+            'validade_acesso' => $targetDate,
+            'message' => "{$updated} matrícula(s) atualizada(s) com sucesso.",
+        ]);
     }
 }

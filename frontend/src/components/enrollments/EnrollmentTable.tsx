@@ -26,8 +26,12 @@ import {
   Activity,
   ArrowUpDown,
   ArrowUp,
-  ArrowDown
+  ArrowDown,
+  ShieldCheck,
+  ShieldAlert,
+  CalendarClock
 } from 'lucide-react';
+import { getAccessValidityState } from '@/lib/enrollmentAccess';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
@@ -81,6 +85,7 @@ export interface EnrollmentTableProps {
    * en-US: Action to generate/link certificate for the selected enrollment.
    */
   onGenerateCertificate?: (item: any) => void;
+  onEditAccessValidity?: (item: any) => void;
   onToggleActive?: (item: any, isActive: boolean) => void;
   sortField?: string;
   sortOrder?: 'asc' | 'desc';
@@ -279,6 +284,11 @@ export default function EnrollmentTable({
               </div>
             </SortableHeader>
             <TableHead className="px-3 py-2 text-center text-[11px] font-black uppercase tracking-wider text-muted-foreground/70">Situação</TableHead>
+            <SortableHeader field="validade_acesso" label="Validade" sortField={sortField} sortOrder={sortOrder} onSort={onSort} className="px-3 py-2 text-center text-[11px] font-black uppercase tracking-wider text-muted-foreground/70">
+              <div className="flex items-center justify-center gap-1.5">
+                <CalendarDays className="h-3 w-3" /> Validade
+              </div>
+            </SortableHeader>
             <TableHead className="px-3 py-2 text-center text-[11px] font-black uppercase tracking-wider text-muted-foreground/70 min-w-[110px]">
                <div className="flex items-center justify-center gap-1.5">
                   <BarChart3 className="h-3 w-3" /> Progresso
@@ -297,7 +307,7 @@ export default function EnrollmentTable({
           {isLoading ? (
             Array.from({ length: 5 }).map((_, i) => (
               <TableRow key={i} className="animate-pulse">
-                <TableCell colSpan={hideClientColumn ? 7 : 8} className="px-3 py-4">
+                <TableCell colSpan={hideClientColumn ? 8 : 9} className="px-3 py-4">
                    <div className="flex items-center gap-3">
                       <div className="h-7 w-7 rounded-lg bg-slate-200 dark:bg-slate-800" />
                       <div className="flex flex-col gap-1.5 flex-1">
@@ -310,7 +320,7 @@ export default function EnrollmentTable({
             ))
           ) : items.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={hideClientColumn ? 7 : 8} className="h-32 text-center">
+              <TableCell colSpan={hideClientColumn ? 8 : 9} className="h-32 text-center">
                 <div className="flex flex-col items-center justify-center gap-1 text-muted-foreground py-4">
                   <div className="h-9 w-9 rounded-xl bg-slate-50 dark:bg-slate-800 flex items-center justify-center border border-dashed border-slate-200 dark:border-slate-700 mb-1">
                     <User className="h-4 w-4 text-slate-300" />
@@ -366,6 +376,68 @@ export default function EnrollmentTable({
                   </TableCell>
                   <TableCell className="px-3 py-2 text-center">
                     {resolveStatusBadge(enroll)}
+                  </TableCell>
+                  <TableCell className="px-3 py-2 text-center">
+                    {(() => {
+                      const accessState = getAccessValidityState(enroll?.validade_acesso);
+                      const handleClick = (e: React.MouseEvent) => {
+                        e.stopPropagation();
+                        if (onEditAccessValidity) {
+                          onEditAccessValidity(enroll);
+                        } else {
+                          onEdit?.(enroll, 'acesso');
+                        }
+                      };
+                      if (accessState.status === 'expired') {
+                        return (
+                          <button
+                            type="button"
+                            onClick={handleClick}
+                            title="Clique para alterar a validade de acesso"
+                            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold bg-red-100 text-red-700 hover:bg-red-200/80 border border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-900/60 transition-colors whitespace-nowrap"
+                          >
+                            <ShieldAlert className="h-3 w-3 shrink-0" />
+                            Expirado • {accessState.formattedDate}
+                          </button>
+                        );
+                      }
+                      if (accessState.status === 'expiring_soon') {
+                        return (
+                          <button
+                            type="button"
+                            onClick={handleClick}
+                            title="Clique para alterar a validade de acesso"
+                            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold bg-amber-100 text-amber-800 hover:bg-amber-200/80 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900/60 transition-colors whitespace-nowrap"
+                          >
+                            <CalendarClock className="h-3 w-3 shrink-0" />
+                            {accessState.formattedDate}
+                          </button>
+                        );
+                      }
+                      if (accessState.status === 'active') {
+                        return (
+                          <button
+                            type="button"
+                            onClick={handleClick}
+                            title="Clique para alterar a validade de acesso"
+                            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold bg-emerald-100 text-emerald-700 hover:bg-emerald-200/80 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900/60 transition-colors whitespace-nowrap"
+                          >
+                            <ShieldCheck className="h-3 w-3 shrink-0" />
+                            {accessState.formattedDate}
+                          </button>
+                        );
+                      }
+                      return (
+                        <button
+                          type="button"
+                          onClick={handleClick}
+                          title="Clique para definir uma data de validade"
+                          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 transition-colors whitespace-nowrap"
+                        >
+                          Vitalício
+                        </button>
+                      );
+                    })()}
                   </TableCell>
                   <TableCell className="px-3 py-2">
                     {resolvePace(enroll)}
@@ -455,9 +527,18 @@ export default function EnrollmentTable({
                           <DollarSign className="h-3.5 w-3.5 text-slate-500" /> 
                           Financeiro
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => onEdit?.(enroll, 'acesso')} className="cursor-pointer gap-2 font-bold text-xs rounded-lg py-1.5">
+                        <DropdownMenuItem
+                          onClick={() => {
+                            if (onEditAccessValidity) {
+                              onEditAccessValidity(enroll);
+                            } else {
+                              onEdit?.(enroll, 'acesso');
+                            }
+                          }}
+                          className="cursor-pointer gap-2 font-bold text-xs rounded-lg py-1.5"
+                        >
                           <CalendarDays className="h-3.5 w-3.5 text-slate-500" /> 
-                          Acesso e Validade
+                          Alterar validade de acesso
                         </DropdownMenuItem>
 
                         <DropdownMenuSeparator className="my-1 bg-slate-50 dark:bg-slate-800" />
