@@ -670,8 +670,10 @@ export default function ProposalsEdit() {
         razao: currentClient.razao || "",
         genero: currentClient.genero,
         status: currentClient.status,
+        autor: currentClient.autor || "",
         config: {
-          celular: currentClient.config?.celular || "",
+          ...(currentClient.config || {}),
+          celular: currentClient.config?.celular || currentClient.celular || "",
           rg: currentClient.config?.rg || "",
           nascimento: currentClient.config?.nascimento || "",
           cep: currentClient.config?.cep || "",
@@ -687,13 +689,48 @@ export default function ProposalsEdit() {
 
   const onClientSubmit = async (data: any) => {
     if (!currentClient?.id) return;
-    await updateClientMutation.mutateAsync({
-      id: currentClient.id,
-      data: data
-    });
-    toast({ title: 'Sucesso', description: 'Dados do cliente atualizados.' });
-    setEditClientOpen(false);
-    queryClient.invalidateQueries({ queryKey: ['clients', 'byId', currentClient.id] });
+    try {
+      await updateClientMutation.mutateAsync({
+        id: currentClient.id,
+        data: data
+      });
+      toast({ title: 'Sucesso', description: 'Dados do cliente atualizados.' });
+      setEditClientOpen(false);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['clients', 'detail', String(currentClient.id)] }),
+        queryClient.invalidateQueries({ queryKey: ['clients', 'byId', String(currentClient.id)] }),
+        queryClient.invalidateQueries({ queryKey: ['clients'] }),
+        queryClient.invalidateQueries({ queryKey: ['enrollments'] }),
+      ]);
+      refetchEnrollment();
+    } catch (error: any) {
+      const body = error?.body || error?.response?.data || {};
+      const errorsObj: Record<string, string[] | string> = body?.errors || {};
+      const apiMessage: string = body?.message || error?.message || 'Erro ao atualizar dados do cliente.';
+
+      const collectedMsgs: string[] = [];
+      if (errorsObj && typeof errorsObj === 'object') {
+        Object.entries(errorsObj).forEach(([field, messages]) => {
+          const firstMsg = Array.isArray(messages) ? String(messages[0] || '') : String(messages || '');
+          if (firstMsg) {
+            collectedMsgs.push(firstMsg);
+            try {
+              clientForm.setError(field as any, { type: 'server', message: firstMsg });
+            } catch {}
+          }
+        });
+      }
+
+      const description = collectedMsgs.length > 0
+        ? collectedMsgs.join(' ')
+        : apiMessage;
+
+      toast({
+        title: 'Não foi possível atualizar o aluno',
+        description,
+        variant: 'destructive',
+      });
+    }
   };
 
   const updateEnrollment = useUpdateEnrollment({

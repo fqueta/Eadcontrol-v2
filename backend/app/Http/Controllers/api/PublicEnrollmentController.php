@@ -79,7 +79,7 @@ class PublicEnrollmentController extends Controller
         // Validação básica do payload público
         //personalizar mensagens de erro de email
         $rules = [
-            'email' => ['required','email', $authUser ? Rule::unique('users', 'email')->ignore($authUser->id) : 'unique:users,email'],
+            'email' => ['required','email','regex:/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/', $authUser ? Rule::unique('users', 'email')->ignore($authUser->id) : 'unique:users,email'],
             'name' => ['required','string','max:255'],
             'password' => [$authUser ? 'nullable' : 'required','string','min:6'],
             'phone' => ['nullable','string','max:32', $authUser ? Rule::unique('users', 'celular')->ignore($authUser->id) : 'unique:users,celular'],
@@ -97,6 +97,8 @@ class PublicEnrollmentController extends Controller
             'termsAccepted' => $termsAccepted,
             'institution' => $institution,
         ], $rules, [
+            'email.email' => 'Informe um endereço de e-mail válido.',
+            'email.regex' => 'Informe um endereço de e-mail válido (ex.: nome@dominio.com).',
             'email.unique' => 'Este e-mail já está em uso. Por favor, use outro. ou faça login.',
             'phone.unique' => 'Este número de celular já está em uso.',
             'privacyAccepted.in' => 'É necessário aceitar a política de privacidade.',
@@ -446,7 +448,7 @@ class PublicEnrollmentController extends Controller
             'id_curso' => $courseId,
             'institution' => $request->input('institution'),
         ], [
-            'email' => ['required','email'],
+            'email' => ['required','email','regex:/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/'],
             'name' => ['required','string','max:255'],
             'phone' => [
                 'nullable',
@@ -457,6 +459,8 @@ class PublicEnrollmentController extends Controller
             'id_curso' => ['nullable','integer','min:0'],
             'institution' => ['required','string','max:255'],
         ], [
+            'email.email' => 'Informe um endereço de e-mail válido.',
+            'email.regex' => 'Informe um endereço de e-mail válido (ex.: nome@dominio.com).',
             'phone.unique' => 'Este número de celular já está em uso.',
         ]);
         if ($validator->fails()) {

@@ -320,12 +320,6 @@ export function ClientForm({
                        </div>
                      )}
                   </div>
-                   {nameError && (
-                     <div className="mt-1 flex items-center text-sm text-red-600">
-                       <AlertCircle className="h-3 w-3 mr-1" />
-                       <span>{nameError}</span>
-                     </div>
-                   )}
                    <FormMessage />
                 </FormItem>
               )}
@@ -344,6 +338,7 @@ export function ClientForm({
                       <Input 
                         placeholder="email@exemplo.com" 
                         type="email" 
+                        autoComplete="off"
                         {...field} 
                         value={field.value || ''}
                         className="h-11"
@@ -360,12 +355,6 @@ export function ClientForm({
                        </div>
                      )}
                   </div>
-                   {emailError && (
-                     <div className="mt-1 flex items-center text-sm text-red-600">
-                       <AlertCircle className="h-3 w-3 mr-1" />
-                       <span>{emailError}</span>
-                     </div>
-                   )}
                    <FormMessage />
                 </FormItem>
               )}
@@ -451,6 +440,7 @@ export function ClientForm({
                       <Input
                         placeholder="Digite a senha (opcional)"
                         type={showPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
                         {...field}
                         value={field.value || ''}
                         className="h-11 pr-10"

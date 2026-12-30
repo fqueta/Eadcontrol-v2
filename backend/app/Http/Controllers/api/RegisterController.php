@@ -14,6 +14,7 @@ use Illuminate\Validation\Rules;
 use Illuminate\Support\Facades\Http;
 
 use App\Helpers\RecaptchaHelper;
+use App\Services\Qlib;
 use App\Traits\HandlesSecurityTokens;
 
 class RegisterController extends Controller
@@ -30,18 +31,23 @@ class RegisterController extends Controller
         }
         $request->validate([
             'name' => 'required|string|max:255',
-            'email' => 'required|string|lowercase|email|max:255|unique:'.User::class,
+            'email' => ['required', 'string', 'lowercase', 'email', 'regex:/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/', 'max:255', 'unique:'.User::class],
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
             // 'empresa' => 'required|string|max:255',
             // 'dominio' => 'required|string|max:255',
+        ], [
+            'email.email' => 'Informe um endereço de e-mail válido.',
+            'email.regex' => 'Informe um endereço de e-mail válido (ex.: nome@dominio.com).',
+            'email.unique' => 'Este e-mail já está em uso por outro cadastro.',
         ]);
+        $clientPermissionId = (int) (Qlib::qoption('permission_client_id') ?: 7);
         $user = User::create([
             'name' => $request->name,
             'email' => $request->email,
             // 'empresa' => $request->empresa,
             'password' => Hash::make($request->password),
-            'permission_id'=>5, // Default permission for new users
-            'token'=>uniqid(), // Default permission for new users
+            'permission_id' => $clientPermissionId,
+            'token'=>uniqid(),
         ]);
         event(new Registered($user));
         $ret['exec'] = false;

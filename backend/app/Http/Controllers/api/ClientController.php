@@ -21,6 +21,23 @@ class ClientController extends Controller
     public $routeName;
     public $sec;
     public $cliente_permission_id;
+
+    /**
+     * Mensagens padrão de validação em português para clientes e responsáveis.
+     */
+    private function clientValidationMessages(): array
+    {
+        return [
+            'email.unique' => 'Este e-mail já está em uso por outro cadastro.',
+            'email.email' => 'Informe um endereço de e-mail válido.',
+            'email.regex' => 'Informe um endereço de e-mail válido (ex.: nome@dominio.com).',
+            'cpf.unique' => 'Este CPF já está cadastrado.',
+            'cnpj.unique' => 'Este CNPJ já está cadastrado.',
+            'celular.unique' => 'Este celular já está cadastrado.',
+            'password.min' => 'A senha deve ter pelo menos 6 caracteres.',
+            'name.required' => 'O nome é obrigatório.',
+        ];
+    }
     /**
      * ID de permissão para Responsáveis (clientes responsáveis).
      * EN: Permission ID for Guardians (responsáveis).
@@ -395,12 +412,12 @@ class ClientController extends Controller
             'razao'         => 'nullable|string|max:255',
             'cpf'           => 'nullable|string|max:20|unique:users,cpf',
             'cnpj'          => 'nullable|string|max:20|unique:users,cnpj',
-            'email'         => 'nullable|email|unique:users,email',
+            'email'         => ['nullable','email','regex:/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/','unique:users,email'],
             'celular'         => 'nullable|celular|unique:users,celular',
             'password'      => 'nullable|string|min:6',
             'genero'        => ['required', Rule::in(['ni','m','f'])],
             'config'        => 'array',
-        ]);
+        ], $this->clientValidationMessages());
 
         if ($validator->fails()) {
             return response()->json([
@@ -533,12 +550,12 @@ class ClientController extends Controller
             'razao'         => 'nullable|string|max:255',
             'cpf'           => ['nullable','string','max:20', Rule::unique('users','cpf')->ignore($clientToUpdate->id)],
             'cnpj'          => ['nullable','string','max:20', Rule::unique('users','cnpj')->ignore($clientToUpdate->id)],
-            'email'         => ['nullable','email', Rule::unique('users','email')->ignore($clientToUpdate->id)],
+            'email'         => ['nullable','email','regex:/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/', Rule::unique('users','email')->ignore($clientToUpdate->id)],
             'password'      => 'nullable|string|min:6',
             'genero'        => ['sometimes', Rule::in(['ni','m','f'])],
             'verificado'    => ['sometimes', Rule::in(['n','s'])],
             'config'        => 'array'
-        ]);
+        ], $this->clientValidationMessages());
 
         if ($validator->fails()) {
             return response()->json([
@@ -866,12 +883,12 @@ class ClientController extends Controller
             'razao'         => 'nullable|string|max:255',
             'cpf'           => 'nullable|string|max:20|unique:users,cpf',
             'cnpj'          => 'nullable|string|max:20|unique:users,cnpj',
-            'email'         => 'nullable|email|unique:users,email',
+            'email'         => ['nullable','email','regex:/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/','unique:users,email'],
             'celular'       => 'nullable|celular|unique:users,celular',
             'password'      => 'nullable|string|min:6',
             'genero'        => ['required', Rule::in(['ni','m','f'])],
             'config'        => 'array',
-        ]);
+        ], $this->clientValidationMessages());
 
         if ($validator->fails()) {
             return response()->json([
@@ -971,12 +988,12 @@ class ClientController extends Controller
             'razao'         => 'nullable|string|max:255',
             'cpf'           => ['nullable','string','max:20', Rule::unique('users','cpf')->ignore($clientToUpdate->id)],
             'cnpj'          => ['nullable','string','max:20', Rule::unique('users','cnpj')->ignore($clientToUpdate->id)],
-            'email'         => ['nullable','email', Rule::unique('users','email')->ignore($clientToUpdate->id)],
+            'email'         => ['nullable','email','regex:/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/', Rule::unique('users','email')->ignore($clientToUpdate->id)],
             'password'      => 'nullable|string|min:6',
             'genero'        => ['sometimes', Rule::in(['ni','m','f'])],
             'verificado'    => ['sometimes', Rule::in(['n','s'])],
             'config'        => 'array'
-        ]);
+        ], $this->clientValidationMessages());
 
         if ($validator->fails()) {
             return response()->json([
