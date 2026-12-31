@@ -10,6 +10,7 @@ use App\Models\TrackingEvent;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -18,7 +19,7 @@ class TrackingEventController extends Controller
     /**
      * Padrões de User-Agent de bots, crawlers e ferramentas de auditoria (Lighthouse/PageSpeed).
      */
-    private const BOT_UA_KEYWORDS = [
+    public const BOT_UA_KEYWORDS = [
         'bot',
         'crawl',
         'spider',
@@ -266,6 +267,21 @@ class TrackingEventController extends Controller
     {
         $days = max(1, min((int) $request->input('days', 30), 365));
         $includeBots = filter_var($request->input('include_bots', false), FILTER_VALIDATE_BOOLEAN);
+        $forceFresh = filter_var($request->input('fresh', false), FILTER_VALIDATE_BOOLEAN);
+        $tenantKey = function_exists('tenant') && tenant('id') ? (string) tenant('id') : $request->getHost();
+        $cacheKey = sprintf('tracking:dashboard:%s:d%d:b%d', $tenantKey, $days, $includeBots ? 1 : 0);
+
+        if (!$forceFresh) {
+            try {
+                $cached = Cache::get($cacheKey);
+                if (is_array($cached)) {
+                    return response()->json($cached);
+                }
+            } catch (\Throwable $e) {
+                // segue sem cache se indisponível
+            }
+        }
+
         $tz = 'America/Sao_Paulo';
         $startLocal = Carbon::now($tz)->subDays($days - 1)->startOfDay();
         $endLocal = Carbon::now($tz)->endOfDay();
@@ -282,83 +298,109 @@ class TrackingEventController extends Controller
                 });
         };
 
-        // 1. Divisão Humanos vs Bots
-        $totalPeriodViews = $pageViewsScope(clone $periodEvents)->count();
-        $humanViews = $this->applyNonBotFilter($pageViewsScope(clone $periodEvents))->count();
-        $botViews = max(0, $totalPeriodViews - $humanViews);
+        // 1. Divisão Humanos vs Bots + totalViews em uma única query agrupada por is_bot
+        $splitRows = $pageViewsScope(clone $periodEvents)
+            ->selectRaw('COALESCE(is_bot, 0) as bot_flag, COUNT(*) as total')
+            ->groupByRaw('COALESCE(is_bot, 0)')
+            ->toBase()
+            ->get();
+
+        $humanViews = 0;
+        $botViews = 0;
+        foreach ($splitRows as $sr) {
+            if ((int) $sr->bot_flag === 1) {
+                $botViews += (int) $sr->total;
+            } else {
+                $humanViews += (int) $sr->total;
+            }
+        }
+        $totalPeriodViews = $humanViews + $botViews;
         $botPercent = $totalPeriodViews > 0 ? round(($botViews / $totalPeriodViews) * 100, 1) : 0.0;
 
-        // Base filtrada conforme toggle include_bots
+        // Base filtrada conforme toggle include_bots (usa índice em is_bot)
         $baseQuery = clone $periodEvents;
         if (!$includeBots) {
             $this->applyNonBotFilter($baseQuery);
         }
         $viewsQuery = $pageViewsScope(clone $baseQuery);
 
-        // 2. KPIs gerais e engajamento (com fallback seguro para registros legados sem visitor_id/session_id)
-        $totalViews = (clone $viewsQuery)->count();
-        $activeUsers = (clone $viewsQuery)
-            ->whereNotNull('user_id')
-            ->where('user_id', '!=', '')
-            ->distinct('user_id')
-            ->count('user_id');
+        // 2. KPIs gerais e engajamento consolidados
+        $totalViews = $includeBots ? $totalPeriodViews : $humanViews;
 
         $visitorExpr = "COALESCE(NULLIF(visitor_id, ''), NULLIF(user_id, ''), NULLIF(ip_address, ''))";
         $sessionExpr = "COALESCE(NULLIF(session_id, ''), CONCAT(COALESCE(NULLIF(user_id, ''), NULLIF(ip_address, ''), 'anon'), '-', DATE(created_at)))";
 
-        $uniqueVisitors = (int) ((clone $viewsQuery)
-            ->selectRaw("COUNT(DISTINCT {$visitorExpr}) as cnt")
-            ->value('cnt') ?? 0);
+        $kpis = (clone $viewsQuery)
+            ->selectRaw("
+                COUNT(DISTINCT NULLIF(user_id, '')) as active_users,
+                COUNT(DISTINCT {$visitorExpr}) as unique_visitors,
+                COUNT(DISTINCT {$sessionExpr}) as unique_sessions
+            ")
+            ->toBase()
+            ->first();
 
-        $uniqueSessions = (int) ((clone $viewsQuery)
-            ->selectRaw("COUNT(DISTINCT {$sessionExpr}) as cnt")
-            ->value('cnt') ?? 0);
+        $activeUsers = (int) ($kpis->active_users ?? 0);
+        $uniqueVisitors = (int) ($kpis->unique_visitors ?? 0);
+        $uniqueSessions = (int) ($kpis->unique_sessions ?? 0);
 
         $pagesPerSession = $uniqueSessions > 0 ? round($totalViews / $uniqueSessions, 2) : 0.0;
 
-        $returningRow = (clone $viewsQuery)
+        $returningSub = (clone $viewsQuery)
             ->selectRaw("{$visitorExpr} as v_key")
             ->whereRaw("{$visitorExpr} IS NOT NULL")
-            ->groupBy('v_key')
+            ->groupByRaw($visitorExpr)
             ->havingRaw("COUNT(DISTINCT {$sessionExpr}) > 1")
-            ->toBase()
-            ->get()
-            ->count();
-        $returningVisitors = (int) $returningRow;
+            ->toBase();
+        $returningVisitors = (int) DB::query()->fromSub($returningSub, 't')->count();
         $newVisitors = max(0, $uniqueVisitors - $returningVisitors);
 
-        $engagedSessions = (clone $baseQuery)
+        $engagedSub = (clone $baseQuery)
             ->selectRaw("{$sessionExpr} as s_key")
-            ->groupBy('s_key')
+            ->groupByRaw($sessionExpr)
             ->havingRaw("SUM(CASE WHEN event_type = 'view' THEN 1 ELSE 0 END) >= 2 OR SUM(CASE WHEN event_name IN ('user_engagement', 'page_engagement') THEN 1 ELSE 0 END) >= 1")
-            ->toBase()
-            ->get()
-            ->count();
+            ->toBase();
+        $engagedSessions = (int) DB::query()->fromSub($engagedSub, 't')->count();
         $engagementRate = $uniqueSessions > 0 ? round(($engagedSessions / $uniqueSessions) * 100, 1) : 0.0;
 
         $durationRow = (clone $baseQuery)
             ->whereIn('event_name', ['page_engagement', 'user_engagement'])
             ->whereNotNull('metadata')
             ->selectRaw("AVG(CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.duration_sec')) AS UNSIGNED)) as avg_sec")
+            ->toBase()
             ->first();
         $avgTimeOnPageSec = (int) round((float) ($durationRow->avg_sec ?? 0));
 
-        // 3. Dispositivos (somente eventos que possuem device_type ou user_agent)
+        // 3. Dispositivos (agrupado por device_type; fallback em user_agent só quando device_type estiver vazio)
         $devices = ['mobile' => 0, 'desktop' => 0, 'tablet' => 0];
         $deviceRows = (clone $viewsQuery)
-            ->where(function ($q) {
-                $q->where(function ($s) {
-                    $s->whereNotNull('device_type')->where('device_type', '!=', '');
-                })->orWhere(function ($s) {
-                    $s->whereNotNull('user_agent')->where('user_agent', '!=', '');
-                });
-            })
-            ->select('device_type', 'user_agent', DB::raw('COUNT(*) as total'))
-            ->groupBy('device_type', 'user_agent')
+            ->whereNotNull('device_type')
+            ->where('device_type', '!=', '')
+            ->select('device_type', DB::raw('COUNT(*) as total'))
+            ->groupBy('device_type')
+            ->toBase()
             ->get();
 
         foreach ($deviceRows as $row) {
-            $type = $this->classifyDevice($row->user_agent, $row->device_type);
+            $type = $this->classifyDevice(null, $row->device_type);
+            if (!isset($devices[$type])) {
+                $type = 'desktop';
+            }
+            $devices[$type] += (int) $row->total;
+        }
+
+        $fallbackDeviceRows = (clone $viewsQuery)
+            ->where(function ($q) {
+                $q->whereNull('device_type')->orWhere('device_type', '');
+            })
+            ->whereNotNull('user_agent')
+            ->where('user_agent', '!=', '')
+            ->select('user_agent', DB::raw('COUNT(*) as total'))
+            ->groupBy('user_agent')
+            ->toBase()
+            ->get();
+
+        foreach ($fallbackDeviceRows as $row) {
+            $type = $this->classifyDevice($row->user_agent, null);
             if (!isset($devices[$type])) {
                 $type = 'desktop';
             }
@@ -373,6 +415,7 @@ class TrackingEventController extends Controller
         $channelRows = (clone $viewsQuery)
             ->select('referrer', 'utm_source', DB::raw('COUNT(*) as total'))
             ->groupBy('referrer', 'utm_source')
+            ->toBase()
             ->get();
 
         foreach ($channelRows as $row) {
@@ -400,6 +443,7 @@ class TrackingEventController extends Controller
             ->groupBy('utm_source', 'utm_medium', 'utm_campaign')
             ->orderByDesc('total')
             ->limit(8)
+            ->toBase()
             ->get()
             ->map(fn ($row) => [
                 'utm_source' => $row->utm_source ?: '(direto)',
@@ -414,7 +458,7 @@ class TrackingEventController extends Controller
         $pathRows = (clone $viewsQuery)
             ->selectRaw("COALESCE(NULLIF(page_path, ''), url) as raw_path, COUNT(*) as total")
             ->whereRaw("COALESCE(NULLIF(page_path, ''), url) IS NOT NULL")
-            ->groupBy('raw_path')
+            ->groupByRaw("COALESCE(NULLIF(page_path, ''), url)")
             ->orderByDesc('total')
             ->limit(40)
             ->toBase()
@@ -433,16 +477,24 @@ class TrackingEventController extends Controller
             ])
             ->values();
 
-        // 7. Cursos mais acessados
-        $topCourses = (clone $viewsQuery)
+        // 7. Cursos mais acessados (sem N+1)
+        $topCourseRows = (clone $viewsQuery)
             ->where('resource_type', 'like', '%Curso')
             ->select('resource_id', DB::raw('count(*) as total'))
             ->groupBy('resource_id')
             ->orderByDesc('total')
             ->limit(5)
-            ->get()
-            ->map(function ($item) {
-                $course = Curso::find($item->resource_id);
+            ->toBase()
+            ->get();
+
+        $courseIds = $topCourseRows->pluck('resource_id')->filter()->values()->all();
+        $coursesMap = !empty($courseIds)
+            ? Curso::whereIn('id', $courseIds)->get(['id', 'titulo', 'nome'])->keyBy('id')
+            : collect();
+
+        $topCourses = $topCourseRows
+            ->map(function ($item) use ($coursesMap) {
+                $course = $coursesMap->get($item->resource_id);
                 return [
                     'id' => $item->resource_id,
                     'title' => $course ? ($course->titulo ?? $course->nome) : 'Curso #' . $item->resource_id,
@@ -451,16 +503,24 @@ class TrackingEventController extends Controller
             })
             ->values();
 
-        // 8. Atividades mais vistas
-        $topActivities = (clone $viewsQuery)
+        // 8. Atividades mais vistas (sem N+1)
+        $topActivityRows = (clone $viewsQuery)
             ->where('resource_type', 'like', '%Activity')
             ->select('resource_id', DB::raw('count(*) as total'))
             ->groupBy('resource_id')
             ->orderByDesc('total')
             ->limit(5)
-            ->get()
-            ->map(function ($item) {
-                $activity = Activity::find($item->resource_id);
+            ->toBase()
+            ->get();
+
+        $activityIds = $topActivityRows->pluck('resource_id')->filter()->values()->all();
+        $activitiesMap = !empty($activityIds)
+            ? Activity::whereIn('ID', $activityIds)->get(['ID', 'post_title', 'post_mime_type', 'config'])->keyBy('ID')
+            : collect();
+
+        $topActivities = $topActivityRows
+            ->map(function ($item) use ($activitiesMap) {
+                $activity = $activitiesMap->get($item->resource_id);
                 return [
                     'id' => $item->resource_id,
                     'title' => $activity ? ($activity->post_title ?? 'Atividade Sem Título') : 'Atividade #' . $item->resource_id,
@@ -512,7 +572,7 @@ class TrackingEventController extends Controller
             })
             ->values();
 
-        return response()->json([
+        $payload = [
             'overview' => [
                 'total_views' => $totalViews,
                 'active_users' => $activeUsers,
@@ -538,7 +598,15 @@ class TrackingEventController extends Controller
             'top_activities' => $topActivities,
             'views_chart' => $viewsByDay,
             'users_access' => $usersAccess,
-        ]);
+        ];
+
+        try {
+            Cache::put($cacheKey, $payload, 60);
+        } catch (\Throwable $e) {
+            // ignora falha de cache
+        }
+
+        return response()->json($payload);
     }
 
     /**
@@ -571,23 +639,11 @@ class TrackingEventController extends Controller
     }
 
     /**
-     * Filtra tráfego de bots sem descartar registros históricos legados (onde user_agent é NULL e is_bot é false).
+     * Filtra tráfego de bots diretamente pela coluna indexada is_bot.
      */
     private function applyNonBotFilter($query)
     {
-        return $query
-            ->where(function ($q) {
-                $q->where('is_bot', false)->orWhereNull('is_bot');
-            })
-            ->where(function ($q) {
-                $q->whereNull('user_agent')
-                    ->orWhere('user_agent', '')
-                    ->orWhere(function ($uaQuery) {
-                        foreach (self::BOT_UA_KEYWORDS as $keyword) {
-                            $uaQuery->whereRaw('LOWER(user_agent) NOT LIKE ?', ['%' . $keyword . '%']);
-                        }
-                    });
-            });
+        return $query->where('is_bot', false);
     }
 
     private function classifyDevice(?string $userAgent, ?string $storedDevice = null): string
