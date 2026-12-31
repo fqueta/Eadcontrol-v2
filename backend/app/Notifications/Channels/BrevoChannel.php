@@ -6,6 +6,7 @@ use Illuminate\Notifications\Notification;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use App\Exceptions\BrevoChannelException;
 use App\Services\Qlib;
 
 /**
@@ -105,6 +106,14 @@ class BrevoChannel
             'to' => collect($payload['to'])->map(fn($t) => $t['email'])->all(),
             'subject' => $payload['subject'] ?? null,
         ]);
-        return $error;
+
+        // Propaga a falha para que o chamador (ex.: recuperação de senha)
+        // não informe sucesso quando o e-mail não foi enviado.
+        $brevoMessage = data_get($error['error'], 'message');
+        $message = is_string($brevoMessage) && $brevoMessage !== ''
+            ? $brevoMessage
+            : 'Falha ao enviar e-mail pelo Brevo (HTTP ' . $error['status'] . ').';
+
+        throw new BrevoChannelException($message, (int) $error['status'], is_array($error['error']) ? $error['error'] : null);
     }
 }

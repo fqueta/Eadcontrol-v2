@@ -68,6 +68,21 @@ trait HasDynamicBranding
     }
 
     /**
+     * URL pública do logo do tenant. Se não houver URL salva,
+     * retorna o data URI embutido como fallback.
+     *
+     * @return string|null
+     */
+    protected function getLogoSrc(): ?string
+    {
+        if (!empty($this->logoUrl)) {
+            return $this->logoUrl;
+        }
+
+        return $this->logoDataUri ?: $this->getLogoDataUri();
+    }
+
+    /**
      * Gets the current base frontend URL.
      * 
      * @return string

@@ -380,7 +380,14 @@ class PublicEnrollmentController extends Controller
         }
 
         // Disparar e-mail de boas vindas (após commit da transação)
-        $client->notify(new WelcomeNotification($courseId, $course->slug, $course->nome, $matricula->id));
+        try {
+            $client->notify(new WelcomeNotification($courseId, $course->slug, $course->nome, $matricula->id));
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('Falha ao enviar e-mail de boas-vindas: ' . $e->getMessage(), [
+                'email' => $client->email ?? null,
+                'matricula_id' => $matricula->id ?? null,
+            ]);
+        }
 
         return response()->json([
             'message' => 'Cliente cadastrado e matrícula criada com sucesso',
@@ -518,8 +525,17 @@ class PublicEnrollmentController extends Controller
 
         // Optionally send Welcome email if course id provided
         if ($courseId > 0) {
-            $course = DB::table('cursos')->where('id', $courseId)->first(); 
-            $client->notify(new WelcomeNotification($courseId, $course->slug, $course->nome, $matricula->id));
+            $course = DB::table('cursos')->where('id', $courseId)->first();
+            try {
+                if ($course) {
+                    $client->notify(new WelcomeNotification($courseId, $course->slug, $course->nome, $matricula->id));
+                }
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::error('Falha ao enviar e-mail de boas-vindas: ' . $e->getMessage(), [
+                    'email' => $client->email ?? null,
+                    'matricula_id' => $matricula->id ?? null,
+                ]);
+            }
         }
 
         // Enviar WhatsApp para o Lead (SOMENTE SE NÃO TIVER INTERESSE PRÉVIO)
