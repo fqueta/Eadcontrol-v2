@@ -15,12 +15,35 @@ use App\Jobs\ModerateCommentJob;
 use App\Notifications\NewCommentNotification;
 use App\Services\Ai\CommentAiModerationService;
 use App\Services\Ai\LlmProviderFactory;
+use App\Services\Qlib;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Log;
 // Removido import duplicado de Curso para evitar FatalError
 
 class CommentController extends Controller
 {
+    /**
+     * isCommentEmailNotificationEnabled
+     * pt-BR: Avalia se o envio de e-mail de novos comentários está explicitamente habilitado ('s').
+     * en-US: Evaluates whether email notifications for new comments are explicitly enabled ('s').
+     */
+    public static function isCommentEmailNotificationEnabled(mixed $optionValue): bool
+    {
+        return strtolower(trim((string) ($optionValue ?? 'n'))) === 's';
+    }
+
+    /**
+     * shouldNotifyAdminsByEmail
+     * pt-BR: Lê a opção do tenant para decidir se notifica administradores por e-mail sobre comentários.
+     *        Padrão desativado para evitar esgotamento da cota diária do Brevo.
+     * en-US: Reads the tenant option to decide whether to email admins about new comments.
+     *        Disabled by default to prevent exhausting Brevo's daily quota.
+     */
+    protected function shouldNotifyAdminsByEmail(): bool
+    {
+        return self::isCommentEmailNotificationEnabled(Qlib::qoption('notify_comment_email'));
+    }
+
     /**
      * getGlobalMaxDepth
      * pt-BR: Retorna profundidade máxima global configurada em options (url='comments.max_depth'),
@@ -213,20 +236,25 @@ class CommentController extends Controller
             'parent_id' => $parentId ?? null,
         ]);
 
-        try {
-            // Notificar administradores (permission_id < 3)
-            $admins = User::where('permission_id', '<', 3)->get();
-            Log::info('Tentando notificar administradores de novo comentário.', [
-                'count' => $admins->count(),
-                'emails' => $admins->pluck('email')->toArray(),
-                'comment_id' => $comment->id
-            ]);
-            if ($admins->isNotEmpty()) {
-                Notification::send($admins, new NewCommentNotification($comment));
-                Log::info('Notificações de novo comentário enviadas para a fila.');
+        if ($this->shouldNotifyAdminsByEmail()) {
+            try {
+                // Notificar administradores ativos (permission_id < 3)
+                $admins = User::where('permission_id', '<', 3)
+                    ->where('ativo', 's')
+                    ->where('excluido', 'n')
+                    ->get();
+                Log::info('Tentando notificar administradores de novo comentário.', [
+                    'count' => $admins->count(),
+                    'emails' => $admins->pluck('email')->toArray(),
+                    'comment_id' => $comment->id
+                ]);
+                if ($admins->isNotEmpty()) {
+                    Notification::send($admins, new NewCommentNotification($comment));
+                    Log::info('Notificações de novo comentário enviadas para a fila.');
+                }
+            } catch (\Exception $e) {
+                Log::error('Erro ao enviar notificações de novo comentário: ' . $e->getMessage());
             }
-        } catch (\Exception $e) {
-            Log::error('Erro ao enviar notificações de novo comentário: ' . $e->getMessage());
         }
 
         // pt-BR: Alerta opcional por WhatsApp para os administradores.

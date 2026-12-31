@@ -8,7 +8,10 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useEnrollmentsList } from '@/hooks/enrollments';
 import { progressService } from '@/services/progressService';
 import { Badge } from '@/components/ui/badge';
-import { CheckCircle2, PauseCircle, PlayCircle } from 'lucide-react';
+import { CheckCircle2, PauseCircle, PlayCircle, Award, Loader2 } from 'lucide-react';
+import { useToast } from '@/hooks/use-toast';
+import { getCertificateEligibility } from '@/lib/certificateEligibility';
+import { generateCertificatePdf } from '@/lib/certificates/generateCertificatePdf';
 
 /**
  * StudentCourseProgress
@@ -28,6 +31,8 @@ export default function StudentCourseProgress() {
   const [searchParams] = useSearchParams();
   const enrParam = searchParams.get('enr');
   const { user } = useAuth();
+  const { toast } = useToast();
+  const [downloadingCert, setDownloadingCert] = useState(false);
 
   /**
    * permission helpers
@@ -142,6 +147,42 @@ export default function StudentCourseProgress() {
     return { total: t, completed: c, percent: pct };
   }, [curriculum]);
 
+  const certEligibility = useMemo(
+    () => getCertificateEligibility((course as any)?.config, percent, false),
+    [(course as any)?.config, percent]
+  );
+
+  const handleDownloadCertificate = async () => {
+    if (!enrollmentId) return;
+    setDownloadingCert(true);
+    try {
+      const studentName = String((user as any)?.name || (user as any)?.nome || 'Aluno');
+      const studentId = user?.id ? String(user.id) : undefined;
+      const duracao = (course as any)?.duracao;
+      const unidade = (course as any)?.unidade_duracao || 'hrs';
+      await generateCertificatePdf({
+        enrollmentId,
+        studentId,
+        studentName,
+        courseTitle: String((course as any)?.titulo || (course as any)?.nome || slug || 'Curso'),
+        workloadLabel: duracao ? `${duracao} ${unidade}` : '---',
+        source: 'student_portal',
+      });
+      toast({
+        title: 'Certificado baixado',
+        description: 'Seu certificado em PDF foi gerado com sucesso.',
+      });
+    } catch (err: any) {
+      toast({
+        title: 'Falha ao gerar certificado',
+        description: String(err?.message || 'Tente novamente em instantes.'),
+        variant: 'destructive',
+      });
+    } finally {
+      setDownloadingCert(false);
+    }
+  };
+
   /**
    * nextActivity
    * pt-BR: Determina próxima atividade com base em `needs_resume` ou primeira não concluída.
@@ -199,7 +240,7 @@ export default function StudentCourseProgress() {
                    <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight drop-shadow-md">
                       {String((course as any)?.titulo || (course as any)?.nome || slug || '')}
                    </h1>
-                   <div className="flex items-center gap-2 mt-2">
+                   <div className="flex flex-wrap items-center gap-2 mt-2">
                       <Button 
                          onClick={goToCourse}
                          className="bg-white text-primary hover:bg-blue-50 font-semibold shadow-sm border-0 rounded-md"
@@ -207,6 +248,20 @@ export default function StudentCourseProgress() {
                       >
                          <PlayCircle className="w-4 h-4 mr-2" /> Continuar cursando
                       </Button>
+                      {certEligibility.isEligible && enrollmentId && (
+                        <Button
+                          onClick={handleDownloadCertificate}
+                          disabled={downloadingCert}
+                          className="bg-amber-500 hover:bg-amber-600 text-white font-semibold shadow-sm border-0 rounded-md gap-1.5"
+                          size="sm"
+                        >
+                          {downloadingCert ? (
+                            <><Loader2 className="w-4 h-4 animate-spin" /> Gerando PDF...</>
+                          ) : (
+                            <><Award className="w-4 h-4" /> Baixar Certificado</>
+                          )}
+                        </Button>
+                      )}
                    </div>
                 </div>
              </div>
@@ -269,6 +324,30 @@ export default function StudentCourseProgress() {
                                  <div className="text-xs text-muted-foreground uppercase tracking-wide">Total</div>
                               </div>
                            </div>
+
+                           {certEligibility.isEligible && enrollmentId && (
+                              <div className="bg-amber-50 dark:bg-amber-950/30 p-4 rounded-lg border border-amber-200 dark:border-amber-800/60 space-y-2.5">
+                                 <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300 font-semibold text-sm">
+                                    <Award className="w-4 h-4 shrink-0" />
+                                    <span>Certificado liberado!</span>
+                                 </div>
+                                 <p className="text-xs text-amber-700/90 dark:text-amber-200/80">
+                                    Parabéns! Seu certificado oficial em PDF já está pronto para download.
+                                 </p>
+                                 <Button
+                                    size="sm"
+                                    disabled={downloadingCert}
+                                    onClick={handleDownloadCertificate}
+                                    className="w-full bg-amber-500 hover:bg-amber-600 text-white font-semibold gap-1.5 shadow-sm rounded-md"
+                                 >
+                                    {downloadingCert ? (
+                                       <><Loader2 className="w-4 h-4 animate-spin" /> Gerando PDF...</>
+                                    ) : (
+                                       <><Award className="w-4 h-4" /> Baixar Certificado PDF</>
+                                    )}
+                                 </Button>
+                              </div>
+                           )}
 
                            {nextActivityTitle && (
                               <div className="bg-blue-50 dark:bg-blue-900/20 p-4 rounded-lg border border-blue-100 dark:border-blue-800/50">

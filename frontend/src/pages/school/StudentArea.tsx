@@ -7,13 +7,15 @@ import { Badge } from '@/components/ui/badge';
 import { useAuth } from '@/contexts/AuthContext';
 import { useEnrollmentsList } from '@/hooks/enrollments';
 import InclusiveSiteLayout from '@/components/layout/InclusiveSiteLayout';
-import { BookOpen, Receipt, ShoppingCart, GraduationCap, UserCircle, Play, Video, Search } from 'lucide-react';
+import { BookOpen, Receipt, ShoppingCart, GraduationCap, UserCircle, Play, Video, Search, Award, Loader2 } from 'lucide-react';
 import { coursesService } from '@/services/coursesService';
 import { publicCoursesService } from '@/services/publicCoursesService';
 import { useToast } from '@/hooks/use-toast';
 import { certificatesService } from '@/services/certificatesService';
 import { getInstitutionWhatsApp } from '@/lib/branding';
 import { getAccessValidityState } from '@/lib/enrollmentAccess';
+import { getCertificateEligibility } from '@/lib/certificateEligibility';
+import { generateCertificatePdf } from '@/lib/certificates/generateCertificatePdf';
 import { videoTipsService, VideoTip } from '@/services/videoTipsService';
 import VideoTipModal from '@/components/school/VideoTipModal';
 import { Input } from '@/components/ui/input';
@@ -53,6 +55,65 @@ export default function StudentArea() {
    * en-US: Courses list view mode: grid or list.
    */
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [downloadingCertId, setDownloadingCertId] = useState<string | null>(null);
+
+  /**
+   * handleDownloadCertificate
+   * pt-BR: Gera e baixa o certificado em PDF para a matrícula concluída/elegível.
+   * en-US: Generates and downloads the PDF certificate for the concluded/eligible enrollment.
+   */
+  async function handleDownloadCertificate(enroll: any) {
+    const enrId = enroll?.id || enroll?.id_matricula || enroll?.matricula_id;
+    const certUrl = (enroll?.preferencias || {})?.certificate_url;
+    if (!enrId) {
+      if (certUrl) {
+        window.open(certUrl, '_blank');
+        return;
+      }
+      toast({
+        title: 'Matrícula inválida',
+        description: 'Não foi possível identificar sua matrícula para gerar o certificado.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    const key = String(enrId);
+    setDownloadingCertId(key);
+    try {
+      const studentName = String(
+        (user as any)?.name || (user as any)?.nome || enroll?.cliente_nome || enroll?.student_name || 'Aluno'
+      );
+      const studentId = user?.id ? String(user.id) : undefined;
+      const courseConfig = enroll?.curso_config || enroll?.curso?.config || {};
+      const duracao = courseConfig?.duracao ?? enroll?.curso_duracao;
+      const unidade = courseConfig?.unidade_duracao ?? enroll?.curso_unidade_duracao ?? 'hrs';
+      await generateCertificatePdf({
+        enrollmentId: enrId,
+        studentId,
+        studentName,
+        courseTitle: resolveCourseTitle(enroll),
+        workloadLabel: duracao ? `${duracao} ${unidade}` : (enroll?.carga_horaria || '---'),
+        source: 'student_portal',
+      });
+      toast({
+        title: 'Certificado baixado',
+        description: 'Seu certificado em PDF foi gerado com sucesso.',
+      });
+    } catch (err: any) {
+      if (certUrl) {
+        window.open(certUrl, '_blank');
+      } else {
+        toast({
+          title: 'Falha ao gerar certificado',
+          description: String(err?.message || 'Tente novamente em instantes.'),
+          variant: 'destructive',
+        });
+      }
+    } finally {
+      setDownloadingCertId(null);
+    }
+  }
 
   /**
    * openCertificateInternal
@@ -425,6 +486,15 @@ export default function StudentArea() {
     const accessState = activeCategory === 'mat' ? getAccessValidityState(enroll?.validade_acesso) : null;
     const isExpired = accessState?.status === 'expired';
     const isExpiringSoon = accessState?.status === 'expiring_soon' && accessState.daysRemaining !== null && accessState.daysRemaining <= 15;
+    const isConcluded = status.toLowerCase().includes('conclu');
+    const certEligibility = getCertificateEligibility(
+      enroll?.curso_config || enroll?.curso?.config,
+      Number(enroll?.progresso ?? progress),
+      isConcluded
+    );
+    const canDownloadCert = (certEligibility.isEligible || hasCertificate) && !isExpired;
+    const enrKey = String(enroll?.id || enroll?.id_matricula || enroll?.matricula_id || '');
+    const isDownloadingThisCert = Boolean(enrKey && downloadingCertId === enrKey);
 
     return (
       <Card key={String(enroll?.id || Math.random())} className="hover:shadow-sm transition-shadow">
@@ -462,7 +532,7 @@ export default function StudentArea() {
                   <div className="bg-primary h-2 rounded" style={{ width: `${progress}%` }} />
                 </div>
                 <div className="text-xs text-muted-foreground">Progresso: {progress}%</div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Button
                     size="sm"
                     variant={isExpired ? 'destructive' : 'default'}
@@ -470,8 +540,19 @@ export default function StudentArea() {
                   >
                     {isExpired ? 'Acesso expirado' : 'Continuar curso'}
                   </Button>
-                  {hasCertificate && (
-                    <Button size="sm" variant="outline" onClick={() => window.open((enroll?.preferencias || {})?.certificate_url, '_blank')}>Certificado</Button>
+                  {canDownloadCert && (
+                    <Button
+                      size="sm"
+                      disabled={isDownloadingThisCert}
+                      className="bg-amber-500 hover:bg-amber-600 text-white font-semibold gap-1.5"
+                      onClick={() => handleDownloadCertificate(enroll)}
+                    >
+                      {isDownloadingThisCert ? (
+                        <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Gerando...</>
+                      ) : (
+                        <><Award className="h-3.5 w-3.5" /> Baixar Certificado</>
+                      )}
+                    </Button>
                   )}
                 </div>
               </>
@@ -654,39 +735,65 @@ export default function StudentArea() {
                  <div className="pt-8">
                    <h2 className="text-xl font-semibold text-slate-800 dark:text-slate-100 mb-4">Certificados Disponíveis</h2>
                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      {enrollments
-                        .filter((e) => {
+                      {(() => {
+                        const eligibleCertificates = enrollments.filter((e) => {
                           const status = String(e?.status || e?.situacao || '').toLowerCase();
                           const hasUrl = Boolean((e?.preferencias || {})?.certificate_url);
-                          return status.includes('conclu') || hasUrl; // status 20 usually
-                        })
-                        .map((e) => {
-                           const title = resolveCourseTitle(e);
-                           const url = (e?.preferencias || {})?.certificate_url;
-                           const disabled = !url; 
-                           
-                           return (
-                             <Card key={e.id} className="border-l-4 border-l-yellow-400">
-                                <CardContent className="p-4 flex items-center justify-between">
-                                   <div>
-                                      <div className="font-medium line-clamp-1" title={title}>{title}</div>
-                                      <div className="text-xs text-muted-foreground mt-1">Concluído em: {new Date().toLocaleDateString()}</div>
-                                   </div>
-                                    <Button size="icon" variant="ghost" onClick={() => openCertificateInternal(e)} title="Ver Certificado">
-                                       <GraduationCap className="h-5 w-5 text-yellow-600" />
-                                    </Button>
-                                </CardContent>
-                             </Card>
-                           )
-                        })}
-                        
-                        {enrollments.filter(e => {
-                             const status = String(e?.status || e?.situacao || '').toLowerCase();
-                             const hasUrl = Boolean((e?.preferencias || {})?.certificate_url);
-                             return status.includes('conclu') || hasUrl;
-                        }).length === 0 && (
+                          const accessState = getAccessValidityState(e?.validade_acesso);
+                          if (accessState.status === 'expired') return false;
+                          const eligibility = getCertificateEligibility(
+                            e?.curso_config || e?.curso?.config,
+                            Number(e?.progresso ?? resolveProgress(e)),
+                            status.includes('conclu')
+                          );
+                          return eligibility.isEligible || hasUrl;
+                        });
+
+                        if (eligibleCertificates.length === 0) {
+                          return (
                             <p className="text-sm text-muted-foreground col-span-full">Nenhum certificado disponível ainda.</p>
-                        )}
+                          );
+                        }
+
+                        return eligibleCertificates.map((e) => {
+                          const title = resolveCourseTitle(e);
+                          const enrKey = String(e?.id || e?.id_matricula || e?.matricula_id || '');
+                          const isDownloadingThis = Boolean(enrKey && downloadingCertId === enrKey);
+
+                          return (
+                            <Card key={e.id} className="border-l-4 border-l-amber-400">
+                              <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <div className="font-medium line-clamp-2" title={title}>{title}</div>
+                                  <div className="text-xs text-muted-foreground mt-1">Certificado disponível para download em PDF</div>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <Button
+                                    size="sm"
+                                    disabled={isDownloadingThis}
+                                    className="bg-amber-500 hover:bg-amber-600 text-white font-semibold gap-1.5"
+                                    onClick={() => handleDownloadCertificate(e)}
+                                  >
+                                    {isDownloadingThis ? (
+                                      <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Gerando...</>
+                                    ) : (
+                                      <><Award className="h-3.5 w-3.5" /> Baixar PDF</>
+                                    )}
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => openCertificateInternal(e)}
+                                    title="Visualizar Certificado"
+                                  >
+                                    Visualizar
+                                  </Button>
+                                </div>
+                              </CardContent>
+                            </Card>
+                          );
+                        });
+                      })()}
                    </div>
                  </div>
 

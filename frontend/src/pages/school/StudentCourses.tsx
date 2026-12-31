@@ -10,6 +10,9 @@ import { coursesService } from '@/services/coursesService';
 import { publicCoursesService } from '@/services/publicCoursesService';
 import { useToast } from '@/hooks/use-toast';
 import { getAccessValidityState } from '@/lib/enrollmentAccess';
+import { getCertificateEligibility } from '@/lib/certificateEligibility';
+import { generateCertificatePdf } from '@/lib/certificates/generateCertificatePdf';
+import { Award, Loader2 } from 'lucide-react';
 
 /**
  * StudentCourses
@@ -40,6 +43,7 @@ export default function StudentCourses() {
   const [activeCategory, setActiveCategory] = useState<'mat' | 'int'>('mat');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [slugCache, setSlugCache] = useState<Record<string, string>>({});
+  const [downloadingCertId, setDownloadingCertId] = useState<string | null>(null);
 
   /**
    * useEnrollmentsList
@@ -247,6 +251,64 @@ export default function StudentCourses() {
   }
 
   /**
+   * handleDownloadCertificate
+   * pt-BR: Gera e baixa o certificado em PDF para a matrícula concluída/elegível.
+   * en-US: Generates and downloads the PDF certificate for the concluded/eligible enrollment.
+   */
+  async function handleDownloadCertificate(enroll: any) {
+    const enrId = enroll?.id || enroll?.id_matricula || enroll?.matricula_id;
+    const certUrl = (enroll?.preferencias || {})?.certificate_url;
+    if (!enrId) {
+      if (certUrl) {
+        window.open(certUrl, '_blank');
+        return;
+      }
+      toast({
+        title: 'Matrícula inválida',
+        description: 'Não foi possível identificar sua matrícula para gerar o certificado.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    const key = String(enrId);
+    setDownloadingCertId(key);
+    try {
+      const studentName = String(
+        (user as any)?.name || (user as any)?.nome || enroll?.cliente_nome || enroll?.student_name || 'Aluno'
+      );
+      const studentId = user?.id ? String(user.id) : undefined;
+      const courseConfig = enroll?.curso_config || enroll?.curso?.config || {};
+      const duracao = courseConfig?.duracao ?? enroll?.curso_duracao;
+      const unidade = courseConfig?.unidade_duracao ?? enroll?.curso_unidade_duracao ?? 'hrs';
+      await generateCertificatePdf({
+        enrollmentId: enrId,
+        studentId,
+        studentName,
+        courseTitle: resolveCourseTitle(enroll),
+        workloadLabel: duracao ? `${duracao} ${unidade}` : (enroll?.carga_horaria || '---'),
+        source: 'student_portal',
+      });
+      toast({
+        title: 'Certificado baixado',
+        description: 'Seu certificado em PDF foi gerado com sucesso.',
+      });
+    } catch (err: any) {
+      if (certUrl) {
+        window.open(certUrl, '_blank');
+      } else {
+        toast({
+          title: 'Falha ao gerar certificado',
+          description: String(err?.message || 'Tente novamente em instantes.'),
+          variant: 'destructive',
+        });
+      }
+    } finally {
+      setDownloadingCertId(null);
+    }
+  }
+
+  /**
    * renderEnrollmentCard
    * pt-BR: Card de curso com capa, status e ação.
    * en-US: Course card with cover, status and action.
@@ -261,6 +323,14 @@ export default function StudentCourses() {
     const accessState = activeCategory === 'mat' ? getAccessValidityState(enroll?.validade_acesso) : null;
     const isExpired = accessState?.status === 'expired';
     const isExpiringSoon = accessState?.status === 'expiring_soon' && accessState.daysRemaining !== null && accessState.daysRemaining <= 15;
+    const certEligibility = getCertificateEligibility(
+      enroll?.curso_config || enroll?.curso?.config,
+      Number(enroll?.progresso ?? 0),
+      isConcluded
+    );
+    const canDownloadCert = (certEligibility.isEligible || hasCertificate) && !isExpired;
+    const enrKey = String(enroll?.id || enroll?.id_matricula || enroll?.matricula_id || '');
+    const isDownloadingThisCert = Boolean(enrKey && downloadingCertId === enrKey);
     const actionLabel = isExpired ? 'Acesso expirado' : isConcluded ? 'Revisar curso' : 'Continuar curso';
     const disabledNav = !resolveCourseSlug(enroll) && !resolveCourseId(enroll);
 
@@ -343,14 +413,18 @@ export default function StudentCourses() {
                 >
                    Progresso
                 </Button>
-                 {hasCertificate && (
-                  <Button 
-                    size="sm" 
-                    variant="ghost" 
-                    className="col-span-2 text-xs h-6 text-muted-foreground hover:text-primary"
-                    onClick={(e) => { e.stopPropagation(); window.open((enroll?.preferencias || {})?.certificate_url, '_blank'); }}
+                {canDownloadCert && (
+                  <Button
+                    size="sm"
+                    disabled={isDownloadingThisCert}
+                    className="col-span-2 bg-amber-500 hover:bg-amber-600 text-white font-semibold gap-1.5 shadow-sm rounded-md"
+                    onClick={(e) => { e.stopPropagation(); handleDownloadCertificate(enroll); }}
                   >
-                    🏆 Ver Certificado
+                    {isDownloadingThisCert ? (
+                      <><Loader2 className="h-4 w-4 animate-spin" /> Gerando PDF...</>
+                    ) : (
+                      <><Award className="h-4 w-4" /> Baixar Certificado</>
+                    )}
                   </Button>
                 )}
               </div>
@@ -488,6 +562,14 @@ export default function StudentCourses() {
                          const accessStateLocal = activeCategory === 'mat' ? getAccessValidityState(enroll?.validade_acesso) : null;
                          const isExpiredLocal = accessStateLocal?.status === 'expired';
                          const isExpiringSoonLocal = accessStateLocal?.status === 'expiring_soon' && accessStateLocal.daysRemaining !== null && accessStateLocal.daysRemaining <= 15;
+                         const certEligibilityLocal = getCertificateEligibility(
+                           enroll?.curso_config || enroll?.curso?.config,
+                           Number(enroll?.progresso ?? 0),
+                           isConcludedLocal
+                         );
+                         const canDownloadCertLocal = (certEligibilityLocal.isEligible || hasCertificate) && !isExpiredLocal;
+                         const enrKeyLocal = String(enroll?.id || enroll?.id_matricula || enroll?.matricula_id || '');
+                         const isDownloadingThisCertLocal = Boolean(enrKeyLocal && downloadingCertId === enrKeyLocal);
                          const disabledNav = !resolveCourseSlug(enroll) && !resolveCourseId(enroll);
                          const coverUrl = resolveCoverUrl(enroll);
                          
@@ -540,15 +622,21 @@ export default function StudentCourses() {
                              <div className="flex items-center gap-3 mt-4 md:mt-0 md:ml-auto">
                                {activeCategory === 'mat' ? (
                                  <>
-                                   {hasCertificate && (
-                                       <Button 
-                                          size="sm" 
-                                          variant="ghost" 
-                                          title="Ver certificado"
-                                          onClick={(e) => { e.stopPropagation(); window.open((enroll?.preferencias || {})?.certificate_url, '_blank'); }}
-                                       >
-                                          🏆
-                                       </Button>
+                                   {canDownloadCertLocal && (
+                                     <Button
+                                       size="sm"
+                                       disabled={isDownloadingThisCertLocal}
+                                       className="bg-amber-500 hover:bg-amber-600 text-white font-semibold gap-1.5 shadow-sm rounded-md"
+                                       title="Baixar certificado em PDF"
+                                       onClick={(e) => { e.stopPropagation(); handleDownloadCertificate(enroll); }}
+                                     >
+                                       {isDownloadingThisCertLocal ? (
+                                         <Loader2 className="h-4 w-4 animate-spin" />
+                                       ) : (
+                                         <Award className="h-4 w-4" />
+                                       )}
+                                       <span>Certificado</span>
+                                     </Button>
                                    )}
                                    <Button 
                                       size="sm" 

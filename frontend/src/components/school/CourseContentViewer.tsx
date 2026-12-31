@@ -31,6 +31,7 @@ import { CustomVideoPlayer } from '@/components/common/CustomVideoPlayer';
 import { resolveEadControlPlayUrl } from './components/CourseActivityItem';
 import { getTenantApiUrl, getVersionApi } from '@/lib/qlib';
 import { extractAccessExpiredError } from '@/lib/enrollmentAccess';
+import { getCertificateEligibility } from '@/lib/certificateEligibility';
 
 /**
  * VideoDescriptionToggle
@@ -671,6 +672,10 @@ export default function CourseContentViewer({
   const navigate = useNavigate();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [showCertDialog, setShowCertDialog] = useState(false);
+  const [certBannerDismissed, setCertBannerDismissed] = useState(false);
+  const prevCertAllowedRef = useRef<boolean | null>(null);
+  const certInitEnrollmentRef = useRef<string | number | undefined>(undefined);
+  const certQueryParamHandledRef = useRef<boolean>(false);
   /**
    * collapseInactiveModules
    * pt-BR: Quando ativo (padrão true), opera como accordion mantendo aberto
@@ -2394,6 +2399,17 @@ function htmlEquals(a: string, b: string): boolean {
       toast({ title: 'Matrícula inválida', description: 'Não foi possível identificar sua matrícula.', variant: 'destructive' } as any);
       return;
     }
+    const eligibility = getCertificateEligibility(course?.config, courseProgressPercent, false);
+    if (!eligibility.showButton) {
+      return;
+    }
+    if (!eligibility.isEligible) {
+      toast({
+        title: 'Certificado ainda bloqueado',
+        description: `Conclua pelo menos ${eligibility.requiredPercent}% do curso para liberar seu certificado (progresso atual: ${courseProgressPercent}%).`,
+      } as any);
+      return;
+    }
     setShowCertDialog(true);
   }
 
@@ -2624,12 +2640,57 @@ function htmlEquals(a: string, b: string): boolean {
    *        'inicio' unlocks from the start; 'percentual' requires the minimum
    *        consumption percent set on the course (default: 100%).
    */
-  const certificateAllowed = useMemo(() => {
-    const requisito = course?.config?.certificado_requisito ?? 'percentual';
-    if (requisito === 'inicio') return true;
-    const percentual = Math.min(100, Math.max(0, Number(course?.config?.certificado_percentual ?? 100) || 100));
-    return courseProgressPercent >= percentual;
-  }, [course?.config?.certificado_requisito, course?.config?.certificado_percentual, courseProgressPercent]);
+  const certEligibility = useMemo(
+    () => getCertificateEligibility(course?.config, courseProgressPercent, false),
+    [course?.config, courseProgressPercent]
+  );
+  const showCertificateButton = certEligibility.showButton;
+  const certificateAllowed = certEligibility.isEligible;
+
+  useEffect(() => {
+    setCertBannerDismissed(false);
+    certQueryParamHandledRef.current = false;
+    if (certInitEnrollmentRef.current !== enrollmentId) {
+      certInitEnrollmentRef.current = undefined;
+      prevCertAllowedRef.current = null;
+    }
+  }, [enrollmentId]);
+
+  useEffect(() => {
+    if (!enrollmentId || progressLoading) return;
+    if (certInitEnrollmentRef.current !== enrollmentId) {
+      certInitEnrollmentRef.current = enrollmentId;
+      prevCertAllowedRef.current = certificateAllowed;
+      return;
+    }
+    if (prevCertAllowedRef.current === false && certificateAllowed && showCertificateButton) {
+      const storageKey = `cert_auto_prompt_${enrollmentId}`;
+      let alreadyPrompted = false;
+      try {
+        alreadyPrompted = sessionStorage.getItem(storageKey) === '1';
+      } catch {}
+      if (!alreadyPrompted) {
+        try {
+          sessionStorage.setItem(storageKey, '1');
+        } catch {}
+        setShowCertDialog(true);
+        toast({
+          title: 'Parabéns! Seu certificado foi liberado!',
+          description: 'Você atingiu o progresso necessário e já pode baixar seu certificado em PDF.',
+        } as any);
+      }
+    }
+    prevCertAllowedRef.current = certificateAllowed;
+  }, [enrollmentId, progressLoading, certificateAllowed, showCertificateButton, toast]);
+
+  useEffect(() => {
+    if (certQueryParamHandledRef.current || !enrollmentId || !showCertificateButton || !certificateAllowed) return;
+    const params = new URLSearchParams(location.search || '');
+    if (params.get('cert') === '1') {
+      certQueryParamHandledRef.current = true;
+      setShowCertDialog(true);
+    }
+  }, [location.search, enrollmentId, showCertificateButton, certificateAllowed]);
 
   const allowManualCompletion = (course?.config?.permitir_conclusao_manual ?? 's') !== 'n';
 
@@ -2741,18 +2802,18 @@ function htmlEquals(a: string, b: string): boolean {
        */}
       <div className="sticky top-0 z-20 bg-background/95 backdrop-blur-md text-foreground border-b px-2 py-1.5 md:px-3 md:py-2.5">
         {/* Mobile Header Row */}
-        <div className="flex md:hidden items-center justify-between gap-1.5 w-full">
-          <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex md:hidden items-center justify-between gap-1 w-full">
+          <div className="flex items-center gap-1 min-w-0">
             <Button
               variant="secondary"
               size="sm"
-              className="h-8 px-2.5 text-xs font-semibold gap-1.5 shadow-sm shrink-0"
+              className="h-8 px-2 text-xs font-semibold gap-1 shadow-sm shrink-0"
               onClick={() => setMobileSidebarOpen(true)}
               title="Abrir atividades"
             >
-              <Folder className="h-3.5 w-3.5 text-primary" />
+              <Folder className="h-3.5 w-3.5 text-primary shrink-0" />
               <span>Aulas</span>
-              <Badge variant="outline" className="h-4 px-1 text-[10px] ml-0.5">{filteredActivities.length}</Badge>
+              <Badge variant="outline" className="h-4 px-1 text-[10px]">{filteredActivities.length}</Badge>
             </Button>
 
             <Button
@@ -2762,20 +2823,37 @@ function htmlEquals(a: string, b: string): boolean {
               title="Meu Desempenho"
               className="h-8 px-2 text-xs gap-1 shrink-0"
             >
-              <GraduationCap className="h-3.5 w-3.5" />
+              <GraduationCap className="h-3.5 w-3.5 shrink-0" />
               <span>Notas</span>
             </Button>
 
-            {(course?.config?.mostrar_botao_certificado ?? 's') !== 'n' && (
+            {showCertificateButton && (
               <Button
-                variant="outline"
+                variant={certificateAllowed && enrollmentId ? "default" : "outline"}
                 size="sm"
-                className="h-8 px-2 text-xs shrink-0"
+                className={
+                  certificateAllowed && enrollmentId
+                    ? "h-8 px-2 text-xs gap-1 shrink-0 bg-amber-500 hover:bg-amber-600 text-white border border-amber-600 font-bold shadow-sm"
+                    : "h-8 px-2 text-xs gap-1 shrink-0 text-muted-foreground"
+                }
                 onClick={handleRequestCertificate}
-                disabled={generatingCert || !enrollmentId || !certificateAllowed}
-                title="Certificado"
+                disabled={generatingCert}
+                title={
+                  certificateAllowed && enrollmentId
+                    ? "Baixar certificado em PDF"
+                    : `Certificado libera com ${certEligibility.requiredPercent}%`
+                }
               >
-                <Award className="h-3.5 w-3.5" />
+                <Award
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    certificateAllowed && enrollmentId ? "text-white" : "text-amber-600/70"
+                  }`}
+                />
+                {certificateAllowed && enrollmentId ? (
+                  <span>{generatingCert ? '...' : 'Certificado'}</span>
+                ) : (
+                  <span className="hidden min-[380px]:inline">Certificado</span>
+                )}
               </Button>
             )}
 
@@ -2783,7 +2861,7 @@ function htmlEquals(a: string, b: string): boolean {
               <Button
                 variant={isFocusMode ? "default" : "outline"}
                 size="sm"
-                className="h-8 px-2 text-xs shrink-0"
+                className="h-8 w-7 p-0 text-xs shrink-0"
                 onClick={onToggleFocusMode}
                 title={isFocusMode ? "Sair do modo foco" : "Modo foco (expandir tela)"}
               >
@@ -2792,7 +2870,7 @@ function htmlEquals(a: string, b: string): boolean {
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             {mobileSearchOpen ? (
               <div className="flex items-center gap-1">
                 <Input
@@ -2811,14 +2889,14 @@ function htmlEquals(a: string, b: string): boolean {
                 </Button>
               </div>
             ) : (
-              <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => setMobileSearchOpen(true)} title="Buscar">
+              <Button variant="ghost" size="sm" className="h-8 w-7 p-0" onClick={() => setMobileSearchOpen(true)} title="Buscar">
                 <Search className="h-3.5 w-3.5 text-muted-foreground" />
               </Button>
             )}
 
             <div className="flex items-center gap-1 text-[11px] text-muted-foreground font-medium pl-1 border-l">
               <span className="font-bold text-foreground text-xs">{courseProgressPercent}%</span>
-              <div className="w-10 h-1.5 bg-muted rounded-full overflow-hidden">
+              <div className="hidden min-[430px]:block w-10 h-1.5 bg-muted rounded-full overflow-hidden">
                 <div className="h-full bg-primary transition-all duration-300" style={{ width: `${courseProgressPercent}%` }} />
               </div>
             </div>
@@ -2866,21 +2944,26 @@ function htmlEquals(a: string, b: string): boolean {
             >
               {showSidebar ? (<ChevronLeft className="h-3.5 w-3.5" />) : (<ChevronRight className="h-3.5 w-3.5" />)}
             </Button>
-            {(course?.config?.mostrar_botao_certificado ?? 's') !== 'n' && (
+            {showCertificateButton && (
             <Button
+              variant={certificateAllowed && enrollmentId ? "default" : "outline"}
               size="sm"
-              className="h-9 px-2 whitespace-nowrap"
+              className={
+                certificateAllowed && enrollmentId
+                  ? "h-9 px-3 whitespace-nowrap bg-amber-600 hover:bg-amber-700 text-white font-semibold shadow-sm"
+                  : "h-9 px-3 whitespace-nowrap text-muted-foreground"
+              }
               onClick={handleRequestCertificate}
-              disabled={generatingCert || !enrollmentId || !certificateAllowed}
+              disabled={generatingCert}
               title={!enrollmentId ? 'Matrícula não identificada'
-                : (course?.config?.certificado_requisito === 'inicio'
+                : (certEligibility.requirement === 'inicio'
                     ? 'Gerar certificado em PDF'
-                    : (courseProgressPercent < (course?.config?.certificado_percentual ?? 100)
-                        ? `Consuma ${course?.config?.certificado_percentual ?? 100}% do conteúdo para solicitar o certificado`
+                    : (!certificateAllowed
+                        ? `Consuma ${certEligibility.requiredPercent}% do conteúdo para solicitar o certificado`
                         : 'Gerar certificado em PDF'))}
             >
-              <Award className="h-3.5 w-3.5 mr-1" />
-              {generatingCert ? 'Gerando…' : 'Solicitar certificado'}
+              <Award className={`h-3.5 w-3.5 mr-1 ${certificateAllowed && enrollmentId ? 'text-white' : 'text-amber-600/70'}`} />
+              {generatingCert ? 'Gerando…' : (certificateAllowed && enrollmentId ? 'Baixar Certificado' : 'Certificado')}
             </Button>
             )}
             <Button
@@ -2959,6 +3042,27 @@ function htmlEquals(a: string, b: string): boolean {
               Atividades do Curso
             </DrawerTitle>
           </DrawerHeader>
+          {showCertificateButton && (
+            <div className="px-4 pt-3 pb-2 border-b bg-amber-50/60 dark:bg-amber-950/20">
+              {certificateAllowed && enrollmentId ? (
+                <Button
+                  size="sm"
+                  className="w-full bg-amber-500 hover:bg-amber-600 text-white font-bold gap-2 shadow-sm"
+                  onClick={() => {
+                    setMobileSidebarOpen(false);
+                    handleRequestCertificate();
+                  }}
+                >
+                  <Award className="h-4 w-4 shrink-0" />
+                  Certificado liberado — Baixar PDF
+                </Button>
+              ) : (
+                <p className="text-xs text-center text-muted-foreground font-medium">
+                  Progresso: <strong className="text-foreground">{courseProgressPercent}%</strong> • Certificado libera com <strong className="text-foreground">{certEligibility.requiredPercent}%</strong>
+                </p>
+              )}
+            </div>
+          )}
           <div className="p-4 overflow-y-auto">
             {modules.map((m: any, mi: number) => {
               const title = m?.titulo || m?.title || m?.name || `Módulo ${mi + 1}`;
@@ -3273,6 +3377,65 @@ function htmlEquals(a: string, b: string): boolean {
          *        padding and expand the player area.
          */}
         <main className="flex-1 overflow-y-auto p-1 md:p-4 pb-20 md:pb-4">
+          {showCertificateButton && certificateAllowed && enrollmentId && !certBannerDismissed && (
+            <div className="mb-3 rounded-xl border border-amber-300 bg-gradient-to-r from-amber-50 via-yellow-50 to-emerald-50 dark:from-amber-950/40 dark:via-amber-950/20 dark:to-emerald-950/30 dark:border-amber-800/70 p-3.5 md:p-4 shadow-sm">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0 flex-1">
+                  <div className="h-10 w-10 rounded-full bg-amber-500/15 dark:bg-amber-500/25 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                    <Award className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm md:text-base font-bold text-amber-950 dark:text-amber-100 leading-tight">
+                      {courseProgressPercent >= 100
+                        ? 'Parabéns! Você concluiu o curso!'
+                        : 'Seu certificado já está liberado!'}
+                    </p>
+                    <p className="text-xs md:text-sm text-amber-800/90 dark:text-amber-200/80 mt-0.5">
+                      Toque no botão para baixar seu certificado oficial em PDF.
+                    </p>
+                    <div className="mt-2.5 md:hidden">
+                      <Button
+                        size="sm"
+                        disabled={generatingCert}
+                        onClick={handleRequestCertificate}
+                        className="w-full bg-amber-500 hover:bg-amber-600 text-white font-bold gap-2 shadow-sm"
+                      >
+                        {generatingCert ? (
+                          <><Loader2 className="h-4 w-4 animate-spin" /> Gerando PDF...</>
+                        ) : (
+                          <><Award className="h-4 w-4" /> Baixar Certificado</>
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    size="sm"
+                    disabled={generatingCert}
+                    onClick={handleRequestCertificate}
+                    className="hidden md:inline-flex bg-amber-500 hover:bg-amber-600 text-white font-bold gap-1.5 shadow-sm"
+                  >
+                    {generatingCert ? (
+                      <><Loader2 className="h-4 w-4 animate-spin" /> Gerando PDF...</>
+                    ) : (
+                      <><Award className="h-4 w-4" /> Baixar Certificado</>
+                    )}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 w-7 p-0 text-amber-800/70 hover:text-amber-950 hover:bg-amber-200/40 dark:text-amber-200/70"
+                    onClick={() => setCertBannerDismissed(true)}
+                    title="Fechar aviso"
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+
           <Card className="border-0 shadow-none md:border md:shadow-sm md:rounded-lg">
             <CardContent className="p-2 md:p-4 space-y-3 md:space-y-4 pt-2 md:pt-4">
 
@@ -3282,6 +3445,39 @@ function htmlEquals(a: string, b: string): boolean {
                         <h2 className="text-xl font-bold">Meu Desempenho</h2>
                         <Button variant="outline" size="sm" onClick={() => setShowGrades(false)}>Voltar para aula</Button>
                     </div>
+                    <Card className="border border-amber-200/80 dark:border-amber-800/60 bg-amber-50/40 dark:bg-amber-950/20">
+                      <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2 font-semibold text-sm text-foreground">
+                            <Award className="h-4 w-4 text-amber-600 shrink-0" />
+                            <span>Progresso & Certificado</span>
+                          </div>
+                          <p className="text-sm text-muted-foreground">
+                            <strong className="text-foreground">{courseProgressPercent}% concluído</strong>
+                            {completedSummaryText ? ` • ${completedSummaryText}` : ''}
+                          </p>
+                          {showCertificateButton && !certificateAllowed && (
+                            <p className="text-xs text-muted-foreground">
+                              Conclua pelo menos {certEligibility.requiredPercent}% do curso para liberar o certificado (faltam {certEligibility.remainingPercent}%).
+                            </p>
+                          )}
+                        </div>
+                        {showCertificateButton && certificateAllowed && enrollmentId && (
+                          <Button
+                            size="sm"
+                            disabled={generatingCert}
+                            onClick={handleRequestCertificate}
+                            className="w-full sm:w-auto bg-amber-500 hover:bg-amber-600 text-white font-bold gap-2 shadow-sm shrink-0"
+                          >
+                            {generatingCert ? (
+                              <><Loader2 className="h-4 w-4 animate-spin" /> Gerando PDF...</>
+                            ) : (
+                              <><Award className="h-4 w-4" /> Baixar Certificado em PDF</>
+                            )}
+                          </Button>
+                        )}
+                      </CardContent>
+                    </Card>
                     {modules.map((m: any, idx: number) => {
                         const acts = Array.isArray(m?.atividades || m?.activities) ? (m?.atividades || m?.activities) : [];
                         // Improved quiz detection logic
@@ -3837,43 +4033,72 @@ function htmlEquals(a: string, b: string): boolean {
             <ChevronUp className="h-3 w-3 text-muted-foreground shrink-0" />
           </button>
 
-          <Button
-            size="sm"
-            disabled={!allowManualCompletion && currentIndex >= filteredActivities.length - 1}
-            className={`h-9 px-3 text-xs font-semibold gap-1 shadow-sm ${
-              !allowManualCompletion || completedIds.has(String(getActivityId(currentActivity, currentActivity?._moduleIndex, currentActivity?._activityIndex)))
-                ? 'bg-primary text-primary-foreground'
-                : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-            }`}
-            onClick={() => {
-              const a = currentActivity;
-              const sid = String(getActivityId(a, a?._moduleIndex, a?._activityIndex));
-              const isCompleted = completedIds.has(sid);
-              if (allowManualCompletion && !isCompleted) {
-                toggleCompleted(a, a?._moduleIndex, a?._activityIndex);
-              }
-              if (currentIndex < filteredActivities.length - 1) {
-                navigateNext();
-              }
-            }}
-          >
-            {!allowManualCompletion ? (
-              <>
-                <span>Próxima</span>
-                <ChevronRight className="h-4 w-4" />
-              </>
-            ) : completedIds.has(String(getActivityId(currentActivity, currentActivity?._moduleIndex, currentActivity?._activityIndex))) ? (
-              <>
-                <span>{currentIndex >= filteredActivities.length - 1 ? 'Concluído' : 'Próxima'}</span>
-                <ChevronRight className="h-4 w-4" />
-              </>
-            ) : (
-              <>
-                <Check className="h-3.5 w-3.5" />
-                <span>{currentIndex >= filteredActivities.length - 1 ? 'Concluir' : 'Concluir & Avançar'}</span>
-              </>
-            )}
-          </Button>
+          {(() => {
+            const a = currentActivity;
+            const sid = String(getActivityId(a, a?._moduleIndex, a?._activityIndex));
+            const isCompleted = completedIds.has(sid);
+            const isLastLesson = currentIndex >= filteredActivities.length - 1;
+            const showCertOnBottomBar =
+              isLastLesson &&
+              (isCompleted || !allowManualCompletion) &&
+              showCertificateButton &&
+              certificateAllowed &&
+              Boolean(enrollmentId);
+
+            if (showCertOnBottomBar) {
+              return (
+                <Button
+                  size="sm"
+                  disabled={generatingCert}
+                  className="h-9 px-3 text-xs font-bold gap-1.5 shadow-sm bg-amber-500 hover:bg-amber-600 text-white"
+                  onClick={handleRequestCertificate}
+                >
+                  {generatingCert ? (
+                    <><Loader2 className="h-3.5 w-3.5 animate-spin" /><span>Gerando...</span></>
+                  ) : (
+                    <><Award className="h-3.5 w-3.5" /><span>Certificado</span></>
+                  )}
+                </Button>
+              );
+            }
+
+            return (
+              <Button
+                size="sm"
+                disabled={!allowManualCompletion && isLastLesson}
+                className={`h-9 px-3 text-xs font-semibold gap-1 shadow-sm ${
+                  !allowManualCompletion || isCompleted
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                }`}
+                onClick={() => {
+                  if (allowManualCompletion && !isCompleted) {
+                    toggleCompleted(a, a?._moduleIndex, a?._activityIndex);
+                  }
+                  if (!isLastLesson) {
+                    navigateNext();
+                  }
+                }}
+              >
+                {!allowManualCompletion ? (
+                  <>
+                    <span>Próxima</span>
+                    <ChevronRight className="h-4 w-4" />
+                  </>
+                ) : isCompleted ? (
+                  <>
+                    <span>{isLastLesson ? 'Concluído' : 'Próxima'}</span>
+                    <ChevronRight className="h-4 w-4" />
+                  </>
+                ) : (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>{isLastLesson ? 'Concluir' : 'Concluir & Avançar'}</span>
+                  </>
+                )}
+              </Button>
+            );
+          })()}
         </div>
       )}
 
