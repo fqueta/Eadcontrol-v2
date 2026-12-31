@@ -348,7 +348,7 @@ class TrackingEventController extends Controller
         $returningSub = (clone $viewsQuery)
             ->selectRaw("{$visitorExpr} as v_key")
             ->whereRaw("{$visitorExpr} IS NOT NULL")
-            ->groupByRaw($visitorExpr)
+            ->groupBy('v_key')
             ->havingRaw("COUNT(DISTINCT {$sessionExpr}) > 1")
             ->toBase();
         $returningVisitors = (int) DB::query()->fromSub($returningSub, 't')->count();
@@ -356,7 +356,7 @@ class TrackingEventController extends Controller
 
         $engagedSub = (clone $baseQuery)
             ->selectRaw("{$sessionExpr} as s_key")
-            ->groupByRaw($sessionExpr)
+            ->groupBy('s_key')
             ->havingRaw("SUM(CASE WHEN event_type = 'view' THEN 1 ELSE 0 END) >= 2 OR SUM(CASE WHEN event_name IN ('user_engagement', 'page_engagement') THEN 1 ELSE 0 END) >= 1")
             ->toBase();
         $engagedSessions = (int) DB::query()->fromSub($engagedSub, 't')->count();
@@ -458,7 +458,7 @@ class TrackingEventController extends Controller
         $pathRows = (clone $viewsQuery)
             ->selectRaw("COALESCE(NULLIF(page_path, ''), url) as raw_path, COUNT(*) as total")
             ->whereRaw("COALESCE(NULLIF(page_path, ''), url) IS NOT NULL")
-            ->groupByRaw("COALESCE(NULLIF(page_path, ''), url)")
+            ->groupBy('raw_path')
             ->orderByDesc('total')
             ->limit(40)
             ->toBase()
