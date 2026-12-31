@@ -2807,34 +2807,36 @@ function htmlEquals(a: string, b: string): boolean {
             <Button
               variant="secondary"
               size="sm"
-              className="h-8 px-2 text-xs font-semibold gap-1 shadow-sm shrink-0"
+              className="h-8 px-1.5 min-[395px]:px-2 text-xs font-semibold gap-1 shadow-sm shrink-0"
               onClick={() => setMobileSidebarOpen(true)}
               title="Abrir atividades"
             >
               <Folder className="h-3.5 w-3.5 text-primary shrink-0" />
               <span>Aulas</span>
-              <Badge variant="outline" className="h-4 px-1 text-[10px]">{filteredActivities.length}</Badge>
+              <Badge variant="outline" className="hidden min-[395px]:inline-flex h-4 px-1 text-[10px]">{filteredActivities.length}</Badge>
             </Button>
 
-            <Button
-              variant={showGrades ? "default" : "outline"}
-              size="sm"
-              onClick={() => setShowGrades(!showGrades)}
-              title="Meu Desempenho"
-              className="h-8 px-2 text-xs gap-1 shrink-0"
-            >
-              <GraduationCap className="h-3.5 w-3.5 shrink-0" />
-              <span>Notas</span>
-            </Button>
+            {!mobileSearchOpen && (
+              <Button
+                variant={showGrades ? "default" : "outline"}
+                size="sm"
+                onClick={() => setShowGrades(!showGrades)}
+                title="Meu Desempenho"
+                className="h-8 px-1.5 min-[395px]:px-2 text-xs gap-1 shrink-0"
+              >
+                <GraduationCap className="h-3.5 w-3.5 shrink-0" />
+                <span>Notas</span>
+              </Button>
+            )}
 
-            {showCertificateButton && (
+            {!mobileSearchOpen && showCertificateButton && (
               <Button
                 variant={certificateAllowed && enrollmentId ? "default" : "outline"}
                 size="sm"
                 className={
                   certificateAllowed && enrollmentId
-                    ? "h-8 px-2 text-xs gap-1 shrink-0 bg-amber-500 hover:bg-amber-600 text-white border border-amber-600 font-bold shadow-sm"
-                    : "h-8 px-2 text-xs gap-1 shrink-0 text-muted-foreground"
+                    ? "h-8 px-1.5 min-[395px]:px-2 text-xs gap-1 shrink-0 bg-amber-500 hover:bg-amber-600 text-white border border-amber-600 font-bold shadow-sm"
+                    : "h-8 px-1.5 min-[395px]:px-2 text-xs gap-1 shrink-0 text-muted-foreground"
                 }
                 onClick={handleRequestCertificate}
                 disabled={generatingCert}
@@ -2857,7 +2859,7 @@ function htmlEquals(a: string, b: string): boolean {
               </Button>
             )}
 
-            {onToggleFocusMode && (
+            {!mobileSearchOpen && onToggleFocusMode && (
               <Button
                 variant={isFocusMode ? "default" : "outline"}
                 size="sm"
